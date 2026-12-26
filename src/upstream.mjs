@@ -1,0 +1,74 @@
+// Connections to the configured MCP server. Every mcp.use gets a connection of its own, so that sessions do not mix.
+import { MethodError } from '@flinbein/pappai-agent-kit/runtime';
+import { Client, StreamableHTTPClientTransport, UnauthorizedError } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { redactor } from './redact.mjs';
+
+const CONNECT_MS = 30_000;
+const STDERR_TAIL = 2048;
+
+export class Upstream {
+  #store; #oauth; #prior = null;
+  /** The last failure, without secrets; null after a success. */
+  lastError = null;
+
+  /** @param oauth the AuthProvider for auth: oauth */
+  constructor(store, {oauth} = {}) {
+    this.#store = store;
+    this.#oauth = oauth;
+    this.redact = redactor(store);
+  }
+
+  #transport(config) {
+    const value = ref => this.#store.secret(ref.secret);
+    if (config.transport === 'stdio') {
+      const env = Object.fromEntries(Object.entries(config.env ?? {}).map(([k, v]) => [k, typeof v === 'string' ? v : value(v)]));
+      return new StdioClientTransport({command: config.command, args: config.args, cwd: config.cwd, env: {...process.env, ...env}, stderr: 'pipe', maxBufferSize: 64 * 1024 * 1024});
+    }
+    const {auth} = config;
+    const headers = auth.type === 'bearer' ? {Authorization: `Bearer ${value(auth)}`}
+      : auth.type === 'headers' ? Object.fromEntries(Object.entries(auth.headers).map(([k, v]) => [k, value(v)])) : {};
+    return new StreamableHTTPClientTransport(new URL(config.url), {requestInit: {headers}, ...(auth.type === 'oauth' ? {authProvider: this.#oauth} : {})});
+  }
+
+  /** A connected client. Throws not_configured, auth_missing or mcp_unavailable. */
+  async connect({signal} = {}) {
+    const {config, version} = this.#store;
+    if (!config) throw new MethodError('not_configured', 'The MCP connection is not configured');
+    const missing = this.#store.missingSecrets;
+    if (missing.length) throw this.fail(new MethodError('auth_missing', `Secrets that are not set: ${missing.join(', ')}`));
+    const transport = this.#transport(config);
+    let stderr = '';
+    transport.stderr?.on('data', d => { stderr = (stderr + d).slice(-STDERR_TAIL); });
+    const client = new Client({name: 'pappai-app-mcp', version: '1'}, {versionNegotiation: {mode: 'auto'}});
+    // The era of the server is asked once for each configuration: on stdio the question costs a process.
+    const prior = this.#prior?.version === version ? this.#prior.value : undefined;
+    try {
+      await client.connect(transport, {signal, timeout: CONNECT_MS, ...(prior ? {prior} : {})});
+    } catch (e) {
+      this.#prior = null;
+      await client.close().catch(() => {});
+      if (signal?.aborted) throw signal.reason;
+      if (e instanceof MethodError) throw this.fail(e);
+      if (e instanceof UnauthorizedError) throw this.fail(new MethodError('auth_missing', 'The server requires signing in'));
+      const detail = stderr.trim();
+      throw this.fail(new MethodError('mcp_unavailable', this.redact(`Cannot connect to the MCP server: ${e.message}${detail ? `\n${detail}` : ''}`)));
+    }
+    this.#prior = {version, value: client.getProtocolEra() === 'modern' ? {kind: 'modern', discover: client.getDiscoverResult()} : {kind: 'legacy'}};
+    this.lastError = null;
+    return client;
+  }
+
+  /** Closes a connection, ending its session on the server. */
+  async close(client) {
+    const {transport} = client;
+    await Promise.race([Promise.resolve(transport?.terminateSession?.()).catch(() => {}), new Promise(r => setTimeout(r, 2000).unref())]);
+    await client.close().catch(() => {});
+  }
+
+  /** Remembers an error for mcp.status and returns it. */
+  fail(error) {
+    this.lastError = {code: error.code, message: this.redact(error.message), at: new Date().toISOString()};
+    return error;
+  }
+}
