@@ -7,13 +7,14 @@
     "url": "git+https://github.com/flinbein/pappai-app-mcp.git"
   },
   "type": "module",
-  "engines": {"node": ">=24.2.0"},
+  "engines": {"node": ">=26.4.0"},
   "bin": {"pappai-app-mcp-setup": "bin/setup.mjs"},
   "files": ["bin/", "src/"],
   "publishConfig": {"access": "public"},
-  "scripts": {"test": "node --test --test-timeout=30000 \"test/*.test.mjs\""},
+  "scripts": {"test": "node --experimental-ffi --no-warnings --test --test-timeout=30000 \"test/*.test.mjs\""},
   "dependencies": {
     "@flinbein/pappai-agent-kit": "^0.1.0",
+    "@flinbein/pappai-tui": "^0.1.0",
     "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/server": "2.6.0"
   },
