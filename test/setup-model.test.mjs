@@ -28,6 +28,11 @@ for (const [name, raw] of Object.entries(configs)) test(`the form keeps a config
   assert.deepEqual(back, {config, secrets: {}, problems: []});
 });
 
+test('an empty list of denied tools is no rule', () => {
+  const mode = tools => toDraft(validateConfig({...http, tools})).tools.mode;
+  assert.deepEqual([{deny: []}, {deny: [], allow: ['a']}, {deny: [], readOnly: true}, {deny: ['a']}].map(mode), ['all', 'selected', 'readOnly', 'custom']);
+});
+
 test('lists are edited as lines', () => {
   assert.equal(toLines(['a b', 'x\ny', '']), 'a b\nx\\ny\n""');
   assert.deepEqual(fromLines('one\n\n two \n'), ['one', ' two ']);

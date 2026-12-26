@@ -42,7 +42,7 @@ export function toDraft(config, secrets = []) {
  */
 function toolsDraft(rules = {}) {
   const {readOnly, allow, deny} = rules;
-  const mode = deny || (allow && (readOnly || allow.some(name => name.includes('*')))) ? 'custom' : allow ? 'selected' : readOnly ? 'readOnly' : 'all';
+  const mode = deny?.length || (allow && (readOnly || allow.some(name => name.includes('*')))) ? 'custom' : allow ? 'selected' : readOnly ? 'readOnly' : 'all';
   return {mode, rules, selected: mode === 'selected' ? [...allow] : null};
 }
 
