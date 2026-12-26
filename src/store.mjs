@@ -4,6 +4,7 @@ import { MethodError } from '@flinbein/pappai-agent-kit/runtime';
 import { secretNames, validateConfig } from './config.mjs';
 
 const LIMIT = 65_536;
+const RETIRED = 200;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function parse(text, what) {
@@ -12,7 +13,7 @@ function parse(text, what) {
 }
 
 export class Store {
-  #setSecret; #state; #oauth; #queue = Promise.resolve(); #listeners = new Set();
+  #setSecret; #state; #oauth; #queue = Promise.resolve(); #listeners = new Set(); #retired = new Set();
 
   constructor({state, oauth}, setSecret) {
     this.#state = state ?? {v: 1, version: 0, config: null, secrets: {}};
@@ -33,8 +34,9 @@ export class Store {
   secret(name) { return Object.hasOwn(this.#state.secrets, name) ? this.#state.secrets[name] : undefined; }
   get secretNames() { return this.config ? secretNames(this.config) : []; }
   get missingSecrets() { return this.secretNames.filter(n => this.secret(n) === undefined); }
-  /** Every value that must not leave the APP. */
-  get secretValues() {
+  /** Every value that must not leave the APP, with the replaced ones: an answer to an older request may still name them. */
+  get secretValues() { return [...new Set([...this.#current, ...this.#retired])]; }
+  get #current() {
     const {client, tokens} = this.#oauth ?? {};
     return [...Object.values(this.#state.secrets), client?.client_secret, client?.registration_access_token,
       ...(client?.client_secret ? [Buffer.from(`${client.client_id}:${client.client_secret}`).toString('base64')] : []),
@@ -42,6 +44,11 @@ export class Store {
   }
 
   onConfigChange(listener) { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
+
+  #retire() {
+    for (const v of this.#current) { this.#retired.delete(v); this.#retired.add(v); }
+    for (const v of this.#retired) { if (this.#retired.size <= RETIRED) break; this.#retired.delete(v); }
+  }
 
   // One change at a time, whether the one before it failed or not.
   #serial(fn) {
@@ -70,6 +77,7 @@ export class Store {
       // Tokens belong to one server and one client: a changed address must never receive them.
       if (this.#oauth && (!same(this.config?.url, next.url) || !same(this.config?.auth, next.auth))) await this.#writeOauth(null);
       await this.#setSecret('config', text);
+      this.#retire();
       this.#state = state;
       for (const listener of this.#listeners) listener();
       return {version: state.version, missingSecrets: this.missingSecrets};
@@ -78,11 +86,29 @@ export class Store {
 
   /**
    * @param {object | null} value
-   * @param {object} [base] write only while this is still the stored value
+   * @param {() => boolean} [current] asked when the turn of this write comes: false drops the write
+   * @returns {Promise<boolean>} whether it was written
    */
-  setOauth(value, base) { return this.#serial(async () => { if (base === undefined || base === this.#oauth) await this.#writeOauth(value); }); }
+  setOauth(value, current = () => true) {
+    return this.#serial(async () => {
+      if (!current()) return false;
+      await this.#writeOauth(value);
+      return true;
+    });
+  }
+
+  /** Forgets the sign-in, also one that is being written now, and returns it. */
+  takeOauth() {
+    return this.#serial(async () => {
+      const value = this.#oauth;
+      if (value) await this.#writeOauth(null);
+      return value;
+    });
+  }
+
   async #writeOauth(value) {
     await this.#setSecret('oauth', value === null ? null : JSON.stringify(value));
+    this.#retire();
     this.#oauth = value;
   }
 }

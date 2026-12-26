@@ -74,3 +74,14 @@ test('no secret leaves the app', async () => {
   assert.equal(clean(text), Array(7).fill('Authorization: Bearer ***!').join('\n'));
   assert.equal(clean('nothing here'), 'nothing here');
 });
+
+test('a replaced value is still kept out of late errors, whatever its characters', async () => {
+  const w = world();
+  await w.store.setConfig({config: http, secrets: {TOKEN: 'old-s3cret'}});
+  await w.store.setOauth({tokens: {access_token: 'old-access'}});
+  await w.store.setConfig({config: http, secrets: {TOKEN: 'qu"ote\\d'}});
+  await w.store.setOauth(null);
+  const clean = redactor(w.store);
+  assert.equal(clean('Bearer old-s3cret, old-access'), 'Bearer ***, ***');
+  assert.deepEqual(clean.value({a: ['x qu"ote\\d', 12345, null], b: {c: true}}), {a: ['x ***', 12345, null], b: {c: true}});
+});

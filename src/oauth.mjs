@@ -14,7 +14,7 @@ const METADATA = ['issuer', 'authorization_endpoint', 'token_endpoint', 'revocat
 const pick = (value, keys) => Object.fromEntries(keys.filter(k => value?.[k] !== undefined).map(k => [k, value[k]]));
 
 export class OAuth {
-  #store; #now; #pending = null; #refreshing = null; #onChange;
+  #store; #now; #pending = null; #refreshing = null; #logouts = 0; #onChange;
 
   constructor(store, {now = Date.now, onChange = () => {}} = {}) {
     this.#store = store;
@@ -88,15 +88,20 @@ export class OAuth {
     if (!p || query.get('state') !== p.state || p.expires <= this.#now() || p.version !== this.#store.version)
       throw new MethodError('invalid_state', 'The address does not belong to the current sign-in; start again');
     this.#pending = null;
+    const logouts = this.#logouts;
     if (query.get('error')) throw new MethodError('authorization_denied', `The server refused: ${[query.get('error'), query.get('error_description')].filter(Boolean).join(': ')}`);
     let tokens;
     try {
       tokens = await exchangeAuthorization(p.serverUrl, {metadata: p.metadata, clientInformation: p.client, authorizationCode: query.get('code') ?? '', iss: query.get('iss') ?? undefined,
         codeVerifier: p.codeVerifier, redirectUri: p.redirectUri, resource: p.resource});
     } catch (e) { throw new MethodError('authorization_failed', `The server did not accept the sign-in: ${e.message}`); }
-    if (p.version !== this.#store.version) throw new MethodError('invalid_state', 'The configuration changed during the sign-in; start again');
     const now = this.#now();
-    await this.#store.setOauth({v: 1, serverUrl: p.serverUrl, metadata: p.metadata, resource: p.resource, redirectUri: p.redirectUri, client: p.client, tokens, obtainedAt: now, signedInAt: now});
+    const signedIn = {v: 1, serverUrl: p.serverUrl, metadata: p.metadata, resource: p.resource, redirectUri: p.redirectUri, client: p.client, tokens, obtainedAt: now, signedInAt: now};
+    // Tokens go only to the server they were issued for, and a logout meanwhile wins.
+    if (!await this.#store.setOauth(signedIn, () => p.version === this.#store.version && logouts === this.#logouts)) {
+      await this.#revoke(signedIn);
+      throw new MethodError('invalid_state', 'The configuration changed or the sign-in was forgotten meanwhile; start again');
+    }
     this.#onChange();
     return {auth: this.state};
   }
@@ -104,7 +109,7 @@ export class OAuth {
   // AuthProvider: the transport asks before every request and after a 401, and then repeats the request once.
   async token() {
     const at = this.#expiresAt();
-    if (at !== null && at - this.#now() < EARLY_MS && this.#store.oauth.tokens.refresh_token) {
+    if (at !== null && at - this.#now() < Math.min(EARLY_MS, (at - this.#store.oauth.obtainedAt) / 2) && this.#store.oauth.tokens.refresh_token) {
       try { await this.#refresh(); } catch (e) { if (at <= this.#now()) throw e; }
     }
     return this.#store.oauth?.tokens?.access_token;
@@ -130,25 +135,29 @@ export class OAuth {
         fetchFn: (u, init) => fetch(u, {...init, signal: AbortSignal.timeout(30_000)})});
     } catch (e) {
       if (!(e instanceof OAuthError) || !['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(e.code)) throw e;
-      const {tokens: _, ...rest} = o;
-      await this.#store.setOauth({...rest, expired: true}, o);
+      // The server may have forgotten the client too: the next sign-in registers another.
+      await this.#store.setOauth({v: 1, expired: true}, () => o === this.#store.oauth);
       this.#onChange();
       throw new UnauthorizedError('The sign-in has expired');
     }
     // Stored before it is used; a logout or a new configuration meanwhile wins.
-    await this.#store.setOauth({...o, tokens: {...tokens, id_token: tokens.id_token ?? o.tokens.id_token}, obtainedAt: this.#now()}, o);
+    const next = {...o, tokens: {...tokens, id_token: tokens.id_token ?? o.tokens.id_token}, obtainedAt: this.#now()};
+    if (!await this.#store.setOauth(next, () => o === this.#store.oauth)) await this.#revoke(next);
   }
 
   async logout() {
-    const o = this.#store.oauth;
     this.#pending = null;
-    let revoked = false;
+    this.#logouts++;
+    const o = await this.#store.takeOauth();
+    if (o) this.#onChange();
+    return {revoked: await this.#revoke(o)};
+  }
+
+  /** Whether the server confirmed it; the tokens are forgotten here in any case. */
+  async #revoke(o) {
     const token = o?.tokens?.refresh_token ?? o?.tokens?.access_token;
-    if (token && o.metadata?.revocation_endpoint) {
-      const body = new URLSearchParams({token, token_type_hint: o.tokens.refresh_token ? 'refresh_token' : 'access_token', client_id: o.client.client_id, ...(o.client.client_secret ? {client_secret: o.client.client_secret} : {})});
-      try { revoked = (await fetch(o.metadata.revocation_endpoint, {method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(5000)})).ok; } catch { /* forgotten here all the same */ }
-    }
-    if (o) { await this.#store.setOauth(null); this.#onChange(); }
-    return {revoked};
+    if (!token || !o.metadata?.revocation_endpoint) return false;
+    const body = new URLSearchParams({token, token_type_hint: o.tokens.refresh_token ? 'refresh_token' : 'access_token', client_id: o.client.client_id, ...(o.client.client_secret ? {client_secret: o.client.client_secret} : {})});
+    try { return (await fetch(o.metadata.revocation_endpoint, {method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(5000)})).ok; } catch { return false; }
   }
 }

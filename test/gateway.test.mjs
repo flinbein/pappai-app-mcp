@@ -178,3 +178,42 @@ test('the era of the server is asked once', async t => {
   const again = s.stats.headers.slice(before);
   assert.ok(!again.some(h => h['mcp-method'] === 'server/discover'), 'no second probe');
 });
+
+test('a server that is silent before initialize connects within the patience of an agent', async t => {
+  const since = Date.now();
+  const a = await agent(t, {transport: 'stdio', command: process.execPath, args: [script, 'silent']});
+  assert.ok(Date.now() - since < 6000, String(Date.now() - since));
+  assert.ok((await a.request('tools/list')).result);
+});
+
+test('cancelling while it connects returns at once', async () => {
+  const upstream = new Upstream(await storeWith({transport: 'stdio', command: process.execPath, args: [script, 'silent']}));
+  const abort = new AbortController(), reason = new Error('enough');
+  setTimeout(() => abort.abort(reason), 200);
+  const since = Date.now();
+  await assert.rejects(upstream.connect({signal: abort.signal}), reason);
+  assert.ok(Date.now() - since < 1000, String(Date.now() - since));
+  assert.equal(upstream.lastError, null);
+});
+
+test('the log level reaches the server', async t => {
+  const s = await kinds.legacy(t);
+  const a = await agent(t, s.config);
+  assert.deepEqual((await a.request('logging/setLevel', {level: 'debug'})).result, {});
+  assert.equal(s.stats.level, 'debug');
+});
+
+for (const era of ['legacy', 'modern']) test(`${era}: one failure is forgotten after the next answer, and only then`, async t => {
+  let broken = false;
+  const s = await httpServer(t, era, {guard: (_, res) => { if (broken) res.writeHead(500).end('oops'); return !broken; }});
+  const a = await agent(t, {transport: 'http', url: s.url});
+  broken = true;
+  assert.ok((await a.request('tools/list')).error);
+  assert.equal(a.upstream.lastError.code, 'mcp_unavailable');
+  // The cached era lets a client of the 2026 revision "connect" without a request.
+  await a.upstream.connect({}).then(c => c.close(), () => {});
+  assert.ok(a.upstream.lastError);
+  broken = false;
+  assert.ok((await a.request('tools/list')).result);
+  assert.equal(a.upstream.lastError, null);
+});

@@ -49,7 +49,11 @@ export function createMethods({store, runtime, online = hasNetwork}) {
 
   async function withClient(signal, fn) {
     const client = await upstream.connect({signal});
-    try { return await fn(client); } catch (e) {
+    try {
+      const result = await fn(client);
+      upstream.lastError = null;
+      return result;
+    } catch (e) {
       if (e instanceof MethodError) throw e;
       throw upstream.fail(new MethodError('mcp_unavailable', upstream.redact(`The MCP server did not answer: ${e.message}`)));
     } finally { await upstream.close(client); }

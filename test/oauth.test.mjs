@@ -154,3 +154,57 @@ test('logout revokes, and forgets even when the revocation fails', async t => {
   assert.equal(w.saved.oauth, '');
   assert.deepEqual(await w.oauth.logout(), {revoked: false});
 });
+
+test('a sign-in that ends during a change of the address does not reach the new server', async t => {
+  const s = await oauthServer(t);
+  const saved = {config: '', oauth: ''};
+  let gate = null;
+  const store = Store.fromStdin('', async (k, v) => { if (k === 'config' && gate) await gate; saved[k] = v ?? ''; });
+  const oauth = new OAuth(store);
+  await store.setConfig({config: {transport: 'http', url: s.url, auth: {type: 'oauth'}}});
+  const back = s.agree((await oauth.start({redirectUri: PASTE_URI})).url);
+  let release;
+  gate = new Promise(r => { release = r; });
+  const changing = store.setConfig({config: {transport: 'http', url: 'https://other.example/mcp', auth: {type: 'oauth'}}});
+  const finishing = assert.rejects(oauth.finish({url: back}), {code: 'invalid_state'});
+  await new Promise(r => setTimeout(r, 100));
+  release();
+  await changing;
+  await finishing;
+  assert.equal(store.oauth, null);
+  assert.equal(saved.oauth, '');
+  assert.equal(s.stats.revoked.length, 1, 'the tokens nobody keeps are revoked');
+});
+
+test('a logout during the sign-in wins', async t => {
+  const w = await world(t);
+  await w.login();
+  const back = w.s.agree((await w.oauth.start({redirectUri: PASTE_URI})).url);
+  const finishing = w.oauth.finish({url: back}).then(() => 'in', e => e.code);
+  await w.oauth.logout();
+  assert.equal(await finishing, 'invalid_state');
+  assert.equal(w.oauth.state, 'missing');
+});
+
+test('a client that the server forgot is registered again', async t => {
+  const w = await world(t);
+  await w.login();
+  w.clock.now += 3_590_000;
+  w.s.state.error = 'invalid_client';
+  await assert.rejects(w.upstream.connect({}), {code: 'auth_missing'});
+  assert.equal(w.oauth.state, 'expired');
+  w.s.state.error = null;
+  await w.login();
+  assert.equal(w.s.stats.registered.length, 2);
+  assert.equal(w.oauth.state, 'ok');
+});
+
+test('a token that lives less than a minute is not refreshed at every request', async t => {
+  const w = await world(t, {expiresIn: 40});
+  await w.login();
+  for (let i = 0; i < 5; i++) { w.clock.now += 2000; await w.oauth.token(); }
+  assert.equal(w.s.stats.refreshes, 0);
+  w.clock.now += 15_000;
+  await w.oauth.token();
+  assert.equal(w.s.stats.refreshes, 1);
+});

@@ -5,6 +5,9 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { redactor } from './redact.mjs';
 
 const CONNECT_MS = 30_000;
+// Some stdio servers ignore everything before initialize. Agents give a server about 10 s to start, so silence is taken
+// for an older revision well before that.
+const STDIO_PROBE_MS = 5000;
 const STDERR_TAIL = 2048;
 
 export class Upstream {
@@ -40,22 +43,30 @@ export class Upstream {
     const transport = this.#transport(config);
     let stderr = '';
     transport.stderr?.on('data', d => { stderr = (stderr + d).slice(-STDERR_TAIL); });
-    const client = new Client({name: 'pappai-app-mcp', version: '1'}, {versionNegotiation: {mode: 'auto'}});
+    const client = new Client({name: 'pappai-app-mcp', version: '1'}, {versionNegotiation: {mode: 'auto', ...(config.transport === 'stdio' ? {probe: {timeoutMs: STDIO_PROBE_MS}} : {})}});
     // The era of the server is asked once for each configuration: on stdio the question costs a process.
     const prior = this.#prior?.version === version ? this.#prior.value : undefined;
+    let cancel;
     try {
-      await client.connect(transport, {signal, timeout: CONNECT_MS, ...(prior ? {prior} : {})});
+      signal?.throwIfAborted();
+      const connecting = client.connect(transport, {signal, timeout: CONNECT_MS, ...(prior ? {prior} : {})});
+      // The library notices the signal only between its steps: do not wait, but close whatever it still opens.
+      await Promise.race([connecting, new Promise((_, reject) => {
+        cancel = () => { reject(signal.reason); connecting.catch(() => {}).then(() => client.close()).catch(() => {}); };
+        signal?.addEventListener('abort', cancel, {once: true});
+      })]);
     } catch (e) {
-      this.#prior = null;
       await client.close().catch(() => {});
       if (signal?.aborted) throw signal.reason;
+      this.#prior = null;
       if (e instanceof MethodError) throw this.fail(e);
       if (e instanceof UnauthorizedError) throw this.fail(new MethodError('auth_missing', 'The server requires signing in'));
       const detail = stderr.trim();
       throw this.fail(new MethodError('mcp_unavailable', this.redact(`Cannot connect to the MCP server: ${e.message}${detail ? `\n${detail}` : ''}`)));
-    }
+    } finally { if (cancel) signal?.removeEventListener('abort', cancel); }
     this.#prior = {version, value: client.getProtocolEra() === 'modern' ? {kind: 'modern', discover: client.getDiscoverResult()} : {kind: 'legacy'}};
-    this.lastError = null;
+    // With a known 2026 server no request was made yet, so nothing is proved.
+    if (prior?.kind !== 'modern') this.lastError = null;
     return client;
   }
 

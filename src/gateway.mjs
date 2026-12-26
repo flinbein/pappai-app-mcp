@@ -28,6 +28,8 @@ export async function serve({client, upstream, filter, stdin, stdout, signal}) {
   if (modern && capabilities.resources) delete capabilities.resources.subscribe;
   const methods = new Set(Object.keys(capabilities).flatMap(k => REQUESTS[k]));
   const server = new Server(client.getServerVersion() ?? {name: 'mcp', version: '0'}, {capabilities, instructions: client.getInstructions()});
+  // The library would answer this one itself.
+  server.removeRequestHandler('logging/setLevel');
 
   let finish;
   const ended = new Promise((resolve, reject) => { finish = error => { if (error) reject(error); else resolve(); }; });
@@ -44,10 +46,11 @@ export async function serve({client, upstream, filter, stdin, stdout, signal}) {
     try {
       // The 2026 revision wants headers made from the tool's schema, which callTool adds.
       const result = modern && method === 'tools/call' ? await client.callTool(input, options) : await client.request({method, params: input}, anything, options);
+      upstream.lastError = null;
       return method === 'tools/list' ? {...result, tools: result.tools.filter(t => filter(t.name))} : result;
     } catch (e) {
       if (ctx.mcpReq.signal.aborted) throw e;
-      if (e instanceof ProtocolError) throw new ProtocolError(e.code, upstream.redact(e.message), e.data === undefined ? undefined : JSON.parse(upstream.redact(JSON.stringify(e.data))));
+      if (e instanceof ProtocolError) throw new ProtocolError(e.code, upstream.redact(e.message), e.data === undefined ? undefined : upstream.redact.value(e.data));
       const message = upstream.redact(`The MCP server did not answer: ${e.message}`);
       // The server forgot the session: only a new connection helps, after this answer.
       if (e instanceof SdkHttpError && e.status === 404) setTimeout(gone, 50, message);

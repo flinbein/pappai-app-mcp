@@ -25,6 +25,7 @@ export async function oauthServer(t, {registration = true, expiresIn = 3600, met
     if (url.pathname === '/revoke') { stats.revoked.push(form.get('token')); res.writeHead(state.revokeStatus).end(); return; }
     if (url.pathname === '/token') {
       stats.tokenRequests.push(Object.fromEntries(form));
+      if (state.error) return json(401, {error: state.error});
       if (form.get('grant_type') === 'authorization_code') {
         const c = state.code;
         const challenge = createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url');

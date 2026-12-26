@@ -13,6 +13,7 @@ export function server(stats = {calls: [], cancelled: 0}) {
   });
   tool('get_echo', ({text}) => ({content: [{type: 'text', text}, {type: 'image', data: 'aGk=', mimeType: 'image/png'}], structuredContent: {text}, _meta: {'x/k': 1}}), z.object({text: z.string()}));
   tool('get_secret', () => ({content: []}));
+  s.server.setRequestHandler('logging/setLevel', async ({params}) => { stats.level = params.level; return {}; });
   tool('fail', () => ({content: [{type: 'text', text: 'broken'}], isError: true}));
   tool('steps', async (_, ctx) => {
     const progressToken = ctx.mcpReq._meta?.progressToken;

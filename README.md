@@ -22,9 +22,15 @@ To update, install the new version, run `setup.mjs` again and restart the APP. T
 ## Configure
 
 ```sh
-pappai call APP mcp.config.set '{"config": {"transport": "http", "url": "https://mcp.example.com/mcp", "auth": {"type": "bearer", "secret": "TOKEN"}}, "secrets": {"TOKEN": "…"}}'
+pappai call APP mcp.config.set @connection.json
 pappai call APP mcp.test
 ```
+
+```json
+{"config": {"transport": "http", "url": "https://mcp.example.com/mcp", "auth": {"type": "bearer", "secret": "TOKEN"}}, "secrets": {"TOKEN": "…"}}
+```
+
+Keep the values in a file, not in the command: arguments are visible in the list of processes and stay in the shell's history. Delete the file afterwards.
 
 The panel shows the same method as a form. `secrets` holds the values and the configuration only their names; names that a later call leaves out keep their values, and `null` deletes one. `mcp.config.get` shows which secrets are set.
 
@@ -72,6 +78,9 @@ pappai-mcp-bridge --node APP --lease LEASE --tools '{"allow": ["search_*"]}'
 
 ## Limits
 
+- `tools` limits tools only. Resources, prompts and completions of the server stay available to everyone who may call `mcp.use`.
+- Secrets are removed from errors, not from results: a tool that prints its environment or its headers shows them to the agent.
+- After a reconnection the bridge does not repeat `resources/subscribe` or `logging/setLevel`; an agent that needs them sends them again.
 - A stdio server runs inside the APP. It sees the files and the network of the APP, not the folder of the agent's session, and it is trusted like the APP itself.
 - Requests from the server to the user (elicitation), sampling and roots are not supported.
 - Servers of both protocol generations work: `initialize` (up to 2025-11-25) and 2026-07-28. With the latter an agent learns of a changed list of tools only when it connects again.
