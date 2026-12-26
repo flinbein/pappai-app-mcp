@@ -18,8 +18,9 @@ import { pages } from './pages.mjs';
  */
 export async function openSetup(renderer, {id, call, signIn, access, accessMs = 3000, onExit}) {
   // tools: {list?, error?, reading?} of the stored connection, null to read it again; tested: the last test of it;
+  // find: the search in the list of tools;
   // overwrites: the draft replaces a version that somebody else saved.
-  const app = {id, call, draft: null, stored: null, status: null, access: null, saved: null, tools: null, tested: null, overwrites: false};
+  const app = {id, call, draft: null, stored: null, status: null, access: null, saved: null, tools: null, tested: null, find: '', overwrites: false};
   const snapshot = draft => JSON.stringify(fromDraft(draft));
   app.reset = () => { app.overwrites = false; app.draft = toDraft(app.stored.config, app.stored.secrets); app.saved = snapshot(app.draft); };
   app.load = async () => {

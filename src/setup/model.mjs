@@ -23,7 +23,6 @@ export function toDraft(config, secrets = []) {
   const c = config ?? {transport: 'http', auth: {type: 'none'}}, a = c.auth;
   const isSet = new Map(secrets.map(s => [s.name, s.set]));
   const secret = name => (name === undefined ? {value: ''} : {secretName: name, set: isSet.get(name) ?? false, value: ''});
-  const {allow, deny} = c.tools ?? {};
   return {
     origin: config, storedNames: secrets.map(s => s.name),
     transport: c.transport, url: c.url ?? '', command: c.command ?? '', args: toLines(c.args ?? []), cwd: c.cwd ?? '', description: c.description ?? '',
@@ -33,8 +32,18 @@ export function toDraft(config, secrets = []) {
     headers: a.type === 'headers' ? Object.entries(a.headers).map(([name, v]) => ({name, ...secret(v.secret)})) : [{name: '', value: ''}],
     oauth: {redirect: a.redirect ?? 'paste', scopes: toLines(a.scopes ?? []), clientId: a.clientId ?? '', clientSecret: secret(a.clientSecret?.secret), redirectUri: a.redirectUri ?? ''},
     login: {command: a.login?.command ?? '', args: toLines(a.login?.args ?? [])},
-    tools: {mode: allow && deny ? 'both' : allow ? 'allow' : deny ? 'deny' : 'all', allow: toLines(allow ?? []), deny: toLines(deny ?? [])},
+    tools: toolsDraft(c.tools),
   };
+}
+
+/**
+ * The rules for tools as a choice. The form cannot edit every rule: 'custom' keeps the stored ones as they are.
+ * `selected` are the names ticked by hand, null until there was a list to tick them in.
+ */
+function toolsDraft(rules = {}) {
+  const {readOnly, allow, deny} = rules;
+  const mode = deny || (allow && (readOnly || allow.some(name => name.includes('*')))) ? 'custom' : allow ? 'selected' : readOnly ? 'readOnly' : 'all';
+  return {mode, rules, selected: mode === 'selected' ? [...allow] : null};
 }
 
 /**
@@ -78,10 +87,9 @@ export function fromDraft(draft) {
   };
 
   const common = optional('description', draft.description, origin);
-  const {mode} = draft.tools, tools = {};
-  if (mode === 'allow' || mode === 'both') tools.allow = fromLines(draft.tools.allow);
-  if (mode === 'deny' || mode === 'both') tools.deny = fromLines(draft.tools.deny);
-  Object.assign(common, optional('tools', tools, origin));
+  const {mode, rules, selected} = draft.tools;
+  if (mode === 'selected' && !selected) problems.push({page: 'tools', key: 'mode', message: 'The list of the server has not been read: there is nothing to choose from yet'});
+  Object.assign(common, optional('tools', {all: {}, readOnly: {readOnly: true}, selected: {allow: selected ?? []}, custom: rules}[mode], origin));
 
   const type = draft.auth[draft.transport], stored = origin?.auth?.type === type ? origin.auth : undefined;
   const auth = {
@@ -113,7 +121,7 @@ export function fieldOf(path, draft) {
     return i < 0 ? `${prefix}:add` : `${prefix}:${i}:name`;
   };
   if (top === 'env') return {page: 'connection', key: row(draft.env, 'env', '/env')};
-  if (top === 'tools') return {page: 'tools', key: second === 'deny' ? 'deny' : 'allow'};
+  if (top === 'tools') return {page: 'tools', key: 'mode'};
   if (top === 'auth') {
     if (second === 'headers') return {page: 'auth', key: row(draft.headers, 'header', '/auth/headers')};
     if (second === 'login') return {page: 'auth', key: third === 'args' ? 'loginArgs' : 'login'};

@@ -25,7 +25,7 @@ To update, install the new version, run `setup.mjs` again and restart the APP. T
 pappai call APP mcp.setup --tty
 ```
 
-The same form opens in the terminal of the panel. It sets the server, the sign-in, the variables and the allowed tools, signs in, and tests the connection. Tab and Shift+Tab move, Enter opens, Ctrl+S saves, Ctrl+C quits; the mouse works too.
+The same form opens in the terminal of the panel. It sets the server, the sign-in, the variables and the allowed tools, signs in, and tests the connection. Tab and Shift+Tab move, PgUp and PgDn scroll, Enter opens, Ctrl+S saves, Ctrl+C quits; the mouse works too.
 
 - Values of secrets are shown as dots while they are typed and never after they are saved: a stored one can only be replaced.
 - Saving closes the open connections, and agents reconnect. A changed address or sign-in method forgets the current sign-in.
@@ -61,7 +61,14 @@ The panel shows the same method as a form. `secrets` holds the values and the co
 | `oauth` | http | `redirect` (`paste` or `app`), `scopes`, `clientId`, `clientSecret: {"secret": "NAME"}`, `redirectUri` |
 | `command` | stdio | `login: {command, args}` |
 
-`tools: {allow, deny}` limits the tools for everyone; `*` stands for any characters and `deny` wins. Under such rules only the names that the server lists can be called (see `mcp.tools`; with `{"all": true}` it also lists the hidden ones), so another spelling of a denied tool does not pass.
+`tools: {readOnly, allow, deny}` limits the tools for everyone. A tool must pass every rule that is set:
+
+- `readOnly: true` takes only the tools that the server marks as read-only (`readOnlyHint`), also those it adds later. The mark is the server's own word, and such a tool can still read private data.
+- `allow` takes only the names in the list and `deny` never those in it; `*` stands for any characters.
+
+The form offers all tools, only the read-only ones, or tools ticked by hand (`allow` with their names). It shows other rules and keeps them until another choice replaces them.
+
+Under such rules only the names that the server lists can be called (see `mcp.tools`; with `{"all": true}` it also lists the hidden ones), so another spelling of a denied tool does not pass.
 
 ### Signing in
 

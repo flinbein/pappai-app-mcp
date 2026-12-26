@@ -1,8 +1,8 @@
 // The pages of the setup application. A page reads the draft and writes to it; the shell builds it again when it must.
 import { theme } from '@flinbein/pappai-tui/ui';
-import { toolFilter } from '../filter.mjs';
+import { isReadOnly, toolFilter } from '../filter.mjs';
 import { needsSignIn } from './app.mjs';
-import { fromDraft, fromLine, fromLines, toLine, toLines } from './model.mjs';
+import { fromDraft, fromLine, toLine } from './model.mjs';
 
 const TRANSPORTS = [
   {name: 'HTTP', value: 'http', description: 'A server at an address'},
@@ -16,12 +16,20 @@ const REDIRECTS = [
   {name: 'Paste the address', value: 'paste', description: 'You copy it from the browser'},
   {name: 'Return to this APP', value: 'app', description: 'Nothing to copy'},
 ];
-const MODES = [{name: 'All tools', value: 'all'}, {name: 'Only the listed', value: 'allow'}, {name: 'All except the listed', value: 'deny'}];
-// Only a configuration that already has both lists shows this one.
-const BOTH = {name: 'Two lists: allowed, then denied', value: 'both'};
+const TOOL_MODES = [
+  {name: 'All tools', value: 'all', hint: 'Also those that the server adds later'},
+  {name: 'Only read-only tools', value: 'readOnly', hint: 'Those that the server marks so, also ones it adds later. They can still read private data.'},
+  {name: 'Chosen by hand', value: 'selected', hint: 'A tool that the server adds later stays off'},
+];
+// Only a configuration that has such rules shows this one.
+const CUSTOM = {name: 'Rules from the configuration', value: 'custom', hint: 'The form does not edit them; another choice replaces them'};
+const FEW = 10; // tools that need no search
 const LINES = 'One per line. \\n is a line break inside, "" an empty one.';
 // Names and texts of a server are not trusted to be one clean line.
 const clean = text => text.replace(/[\0-\x1f\x7f-\x9f]+/g, ' ');
+// The first paragraph: the rest is for the agent.
+const describe = tool => clean((tool.description ?? tool.title ?? '').trim().split(/\n\s*\n/)[0].replaceAll('**', '')).slice(0, 1000);
+const tagOf = tool => (isReadOnly(tool) ? {text: 'read-only', fg: theme.dim} : tool.annotations?.destructiveHint === true ? {text: 'destructive', fg: theme.err} : undefined);
 const when = iso => new Date(iso).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
 export const pages = app => [
@@ -138,51 +146,76 @@ function oauthClient(app, ui, page) {
 }
 
 function tools(app, ui, page) {
-  const d = app.draft.tools, {shell} = app;
+  const d = app.draft.tools, {shell} = app, byHand = d.mode === 'selected';
+  const allows = () => toolFilter(fromDraft(app.draft).config.tools);
+  const names = test => app.tools.list.filter(test).map(t => t.name);
   const rules = ui.section(page, 'Rules', 'They hold for every agent. A profile can narrow them further.');
-  ui.dropdown(rules, {key: 'mode', label: 'Allowed', value: d.mode, options: d.mode === 'both' ? [...MODES, BOTH] : MODES, onChange: v => { d.mode = v; shell.refresh('mode'); }});
-  const uses = {allow: ['allow', 'both'].includes(d.mode), deny: ['deny', 'both'].includes(d.mode)};
-  const hint = 'One name per line; * stands for any characters';
-  let boxes = [], count, nothing;
-  const paint = () => {
-    const allows = toolFilter(fromDraft(app.draft).config.tools);
-    for (const {name, box} of boxes) box.set(allows(name));
-    if (nothing) nothing.visible = !fromLines(d.allow).length;
-    if (count) count.content = `${boxes.filter(b => allows(b.name)).length} of ${boxes.length} tools are allowed`;
-  };
-  if (uses.allow) ui.textarea(rules, {key: 'allow', label: 'Allowed tools', value: d.allow, hint, onInput: v => { d.allow = v; paint(); }});
-  if (uses.allow) nothing = ui.callout(rules, 'warn', 'No tools are allowed while this list is empty.');
-  if (uses.deny) ui.textarea(rules, {key: 'deny', label: 'Denied tools', value: d.deny, hint, onInput: v => { d.deny = v; paint(); }});
-
-  function toggle(name, on) {
-    const before = {...d};
-    const change = (list, fn) => { d[list] = toLines(fn(fromLines(d[list]))); };
-    const add = list => change(list, l => [...l, name]), remove = list => change(list, l => l.filter(n => n !== name));
-    const allows = () => toolFilter(fromDraft(app.draft).config.tools)(name);
-    if (d.mode === 'all') { d.mode = 'deny'; d.deny = ''; }
-    const denies = d.mode !== 'allow';
-    if (on) { if (denies) remove('deny'); if (!allows() && d.mode !== 'deny') add('allow'); } else { if (d.mode !== 'deny') remove('allow'); if (allows() && denies) add('deny'); }
-    if (allows() !== on) { Object.assign(d, before); shell.note(`${name} matches a pattern: change the pattern in the list above.`, 'warn'); }
-    shell.refresh();
+  const modes = d.mode === 'custom' ? [...TOOL_MODES, CUSTOM] : TOOL_MODES;
+  ui.dropdown(rules, {key: 'mode', label: 'Allowed', value: d.mode, options: modes, hint: modes.find(m => m.value === d.mode).hint, onChange: v => {
+    // The first choice by hand starts from what was allowed.
+    if (v === 'selected' && app.tools?.list) d.selected ??= names(allows());
+    d.mode = v;
+    shell.refresh('mode');
+  }});
+  if (d.mode === 'custom') {
+    const {readOnly, allow, deny} = d.rules;
+    ui.text(rules, [readOnly && 'Read-only tools', allow && `Allowed: ${allow.join(', ') || 'none'}`, deny && `Denied: ${deny.join(', ') || 'none'}`].filter(Boolean).map(clean).join('\n'), {fg: theme.dim, wrapMode: 'word', marginBottom: 1});
   }
 
-  const listed = ui.box(ui.section(page, 'Tools of the server'), {flexDirection: 'column'});
+  const listed = ui.box(ui.section(page, 'Tools of the server'), {flexDirection: 'column', flexShrink: 0});
   const fill = () => {
     ui.clear(listed);
-    boxes = []; count = undefined;
-    paint();
     const {list, error} = app.tools ?? {};
     if (!app.stored.config) ui.text(listed, 'Save the connection to see its tools.', {fg: theme.dim});
     else if (error) {
       ui.callout(listed, 'err', `The list could not be read: ${clean(error)}`);
       ui.button(listed, {key: 'reload', label: 'Try again', onPress: () => { app.tools = null; shell.refresh('mode'); }});
     } else if (!list) ui.text(listed, 'Reading the list…', {fg: theme.dim});
-    else {
-      count = ui.text(listed, '', {fg: theme.dim, marginBottom: 1});
-      boxes = list.map(t => ({name: t.name, box: ui.checkbox(listed, {key: `tool:${t.name}`, label: clean(t.name), detail: clean(t.description ?? t.title ?? '').replaceAll('**', '').slice(0, 300), value: true, onChange: on => toggle(t.name, on)})}));
-      paint();
-    }
+    else show(list);
   };
+
+  function show(list) {
+    if (byHand) d.selected ??= names(toolFilter(app.stored.config.tools));
+    const gone = byHand ? d.selected.filter(name => !list.some(t => t.name === name)) : [];
+    const none = ui.callout(listed, 'warn', d.mode === 'readOnly' ? 'The server marks no tool as read-only.' : 'No tools are allowed.');
+    if (gone.length) ui.text(listed, clean(`The server does not list: ${gone.join(', ')}`), {fg: theme.warn, wrapMode: 'word', marginBottom: 1});
+    let shown = list, boxes = [], count;
+    const paint = () => {
+      const allowed = allows(), n = list.filter(allowed).length;
+      for (const {tool, box} of boxes) box.set(allowed(tool));
+      none.visible = !n;
+      count.content = (n === list.length && !byHand ? `All ${n} tools are allowed` : `${n} of ${list.length} tools are allowed`) + (shown === list ? '' : ` · ${shown.length} shown`);
+    };
+    if (byHand) {
+      const row = ui.row(listed, {marginBottom: 1});
+      // The buttons change the tools that a search shows; the names that the server lost go with the last ones.
+      const pick = (key, label, test) => ui.button(row, {key, label, onPress: () => {
+        const touched = new Set(shown.map(t => t.name)), rest = d.selected.filter(name => (shown === list ? false : !touched.has(name)));
+        d.selected = [...rest, ...shown.filter(test).map(t => t.name)];
+        shell.refresh();
+      }});
+      pick('selectAll', 'Select all', () => true);
+      pick('unselectAll', 'Unselect all', () => false);
+      pick('selectReadOnly', 'Select read-only', isReadOnly);
+    }
+    if (list.length > FEW) ui.input(listed, {key: 'find', label: 'Find', value: app.find, placeholder: 'A name or a word of the description', onInput: v => { app.find = v; rows(); }});
+    // Next to the list, so that a search shows it.
+    count = ui.text(listed, '', {fg: theme.dim, marginBottom: 1});
+    const place = ui.box(listed, {flexDirection: 'column', flexShrink: 0});
+    const rows = () => {
+      const find = app.find.trim().toLowerCase();
+      shown = find && list.length > FEW ? list.filter(t => `${t.name}\n${describe(t)}`.toLowerCase().includes(find)) : list;
+      ui.clear(place);
+      boxes = shown.map(tool => ({tool, box: ui.checkbox(place, {key: `tool:${tool.name}`, label: clean(tool.name), tag: tagOf(tool), detail: describe(tool), value: true, disabled: !byHand, onChange: on => {
+        d.selected = on ? [...d.selected, tool.name] : d.selected.filter(name => name !== tool.name);
+        paint();
+      }})}));
+      if (!shown.length && list.length) ui.text(place, 'No tool matches.', {fg: theme.dim});
+      paint();
+    };
+    rows();
+  }
+
   fill();
   if (!app.stored.config || app.tools?.list || app.tools?.error) return;
   app.tools ??= {};

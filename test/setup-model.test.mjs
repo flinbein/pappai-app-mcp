@@ -10,6 +10,9 @@ const configs = {
   'empty fields': {...stdio, description: '', args: [], env: {}, tools: {}},
   'nothing allowed': {...http, tools: {allow: []}},
   'only deny': {...http, tools: {deny: ['x']}},
+  'only read-only': {...http, tools: {readOnly: true}},
+  'read-only and a list': {...http, tools: {readOnly: true, allow: ['a']}},
+  'a list of names': {...http, tools: {allow: ['a', 'b']}},
   'bearer with a name of its own': {...http, auth: {type: 'bearer', secret: 'my-own_name'}},
   'headers': {...http, auth: {type: 'headers', headers: {'X-Key': {secret: 'K'}, 'X-Other': {secret: 'K'}}}},
   'oauth': {...http, auth: {type: 'oauth'}},
@@ -85,7 +88,7 @@ test('a wrong field is found by its path', () => {
     ['connection url', 'connection command', 'connection args', 'connection cwd', 'connection env:1:name', 'connection env:2:name', 'connection env:3:name', 'connection description', 'connection transport', 'connection transport']);
   assert.deepEqual(['/auth/type', '/auth/headers', '/auth/headers/Host', '/auth/scopes/1', '/auth/clientId', '/auth/clientSecret/secret', '/auth/redirectUri', '/auth/login/command', '/auth/login/args/1', '/auth/secret'].map(at),
     ['auth type', 'auth header:add', 'auth header:0:name', 'auth scopes', 'auth clientId', 'auth clientSecret', 'auth redirectUri', 'auth login', 'auth loginArgs', 'auth token'].map(s => s));
-  assert.deepEqual(['/tools/allow/0', '/tools/deny'].map(at), ['tools allow', 'tools deny']);
+  assert.deepEqual(['/tools/allow/0', '/tools/deny'].map(at), ['tools mode', 'tools mode']);
   d.transport = 'stdio';
   assert.equal(at('/secrets/SS'), 'connection env:3:value');
   d.transport = 'http'; d.auth.http = 'headers';

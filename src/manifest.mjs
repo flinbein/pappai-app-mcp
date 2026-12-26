@@ -2,8 +2,10 @@
 const string = {type: 'string'};
 const strings = {type: 'array', items: string};
 const secret = {type: 'object', properties: {secret: {...string, description: 'The name of a secret passed in `secrets`.'}}, required: ['secret']};
-const tools = {type: 'object', additionalProperties: false, description: 'Tools by name; * stands for any characters. deny wins over allow.',
-  properties: {allow: strings, deny: strings}};
+const tools = {type: 'object', additionalProperties: false, description: 'A tool must pass every rule that is set; without rules all tools are allowed.', properties: {
+  readOnly: {type: 'boolean', description: 'Only the tools that the server marks as read-only.'},
+  allow: {...strings, description: 'Only these names; * stands for any characters.'},
+  deny: {...strings, description: 'Never these names; * stands for any characters.'}}};
 const empty = {type: 'object', additionalProperties: false, properties: {}};
 const config = {type: 'object', required: ['transport'], description: 'The connection. It names secrets and never holds their values.', properties: {
   description: {...string, description: 'What the server is for.'},

@@ -67,7 +67,7 @@ export function createMethods({store, runtime, online = hasNetwork}) {
   // Every tool of the server, with whether the configuration allows it.
   async function listTools(client, signal) {
     const allows = toolFilter(store.config.tools);
-    return (await upstream.listTools(client, {signal})).map(t => ({...t, allowed: allows(t.name)}));
+    return (await upstream.listTools(client, {signal})).map(t => ({...t, allowed: allows(t)}));
   }
 
   async function redirectUri({redirect, redirectUri: preset}) {

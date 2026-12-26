@@ -42,4 +42,6 @@ test('a wrong field is named by its path', () => {
   bad({...http, auth: {type: 'headers', headers: {'Mcp-Session-Id': {secret: 'A'}}}}, '/auth/headers/Mcp-Session-Id');
   bad({...http, auth: {type: 'oauth', clientSecret: {secret: 'A'}}}, '/auth/clientSecret');
   bad({...http, tools: {allow: 'x'}}, '/tools/allow');
+  bad({...http, tools: {readOnly: 'yes'}}, '/tools/readOnly');
+  assert.deepEqual(validateConfig({...http, tools: {readOnly: true}}).tools, {readOnly: true});
 });

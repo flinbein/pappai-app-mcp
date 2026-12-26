@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toolFilter } from '../src/filter.mjs';
 
-const pass = (rules, names) => names.filter(toolFilter(...rules));
+const pass = (rules, names) => { const allows = toolFilter(...rules); return names.filter(name => allows({name})); };
 const names = ['get_a', 'get_secret', 'set_a', 'get.x'];
 
 test('allow and deny take names with *, deny wins', () => {
@@ -20,4 +20,16 @@ test('an empty allow allows nothing, an absent one everything', () => {
 test('rules intersect', () => {
   assert.deepEqual(pass([{allow: ['get_*']}, {allow: ['*_a']}], names), ['get_a']);
   assert.deepEqual(pass([{allow: ['get_*']}, {deny: ['get_a']}], names), ['get_secret']);
+});
+
+test('readOnly takes the tools that the server marks, and only those', () => {
+  const tools = [{name: 'get', annotations: {readOnlyHint: true}}, {name: 'set', annotations: {readOnlyHint: false}}, {name: 'odd', annotations: {readOnlyHint: 'yes'}}, {name: 'bare'}];
+  const pass = (...rules) => tools.filter(toolFilter(...rules)).map(t => t.name);
+  assert.deepEqual(pass({readOnly: true}), ['get']);
+  assert.deepEqual(pass({readOnly: false}), ['get', 'set', 'odd', 'bare']);
+  assert.deepEqual(pass({readOnly: true, allow: ['set', 'bare']}), []);
+  assert.deepEqual(pass({readOnly: true, deny: ['get']}), []);
+  assert.deepEqual(pass({allow: ['*et']}, {readOnly: true}), ['get']);
+  assert.equal(toolFilter({readOnly: true}).limited, true);
+  assert.equal(toolFilter({readOnly: false}, {}).limited, false);
 });

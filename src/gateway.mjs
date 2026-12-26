@@ -37,12 +37,11 @@ export async function serve({client, upstream, filter, stdin, stdout, signal}) {
 
   // A server may answer to spellings that it does not list (listTeams, list_teams), and the rules only know the listed
   // ones. So under rules only a listed name passes; an unknown one may have appeared since, hence the second look.
-  let listed = new Set();
+  let listed = new Map();
   const available = async (name, options) => {
-    if (!filter(name)) return false;
-    if (!filter.limited || listed.has(name)) return true;
-    listed = new Set((await upstream.listTools(client, options)).map(t => t.name));
-    return listed.has(name);
+    if (!filter.limited) return true;
+    if (!listed.has(name)) listed = new Map((await upstream.listTools(client, options)).map(t => [t.name, t]));
+    return listed.has(name) && filter(listed.get(name));
   };
 
   const forward = async ({method, params}, ctx) => {
@@ -57,7 +56,7 @@ export async function serve({client, upstream, filter, stdin, stdout, signal}) {
       // The 2026 revision wants headers made from the tool's schema, which callTool adds.
       const result = modern && method === 'tools/call' ? await client.callTool(input, options) : await client.request({method, params: input}, anything, options);
       upstream.lastError = null;
-      return method === 'tools/list' ? {...result, tools: result.tools.filter(t => filter(t.name))} : result;
+      return method === 'tools/list' ? {...result, tools: result.tools.filter(filter)} : result;
     } catch (e) {
       if (ctx.mcpReq.signal.aborted) throw e;
       if (e instanceof ProtocolError) throw new ProtocolError(e.code, upstream.redact(e.message), e.data === undefined ? undefined : upstream.redact.value(e.data));
@@ -70,7 +69,11 @@ export async function serve({client, upstream, filter, stdin, stdout, signal}) {
   };
   server.fallbackRequestHandler = forward;
 
-  client.fallbackNotificationHandler = async ({method, params}) => { if (NOTIFICATIONS.has(method)) await server.notification({method, params}).catch(() => {}); };
+  client.fallbackNotificationHandler = async ({method, params}) => {
+    // The marks of the tools may have changed with the list.
+    if (method === 'notifications/tools/list_changed') listed = new Map();
+    if (NOTIFICATIONS.has(method)) await server.notification({method, params}).catch(() => {});
+  };
   client.onclose = () => gone('The MCP server closed the connection');
   const aborted = () => finish(signal.reason);
   signal.addEventListener('abort', aborted, {once: true});

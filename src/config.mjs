@@ -37,9 +37,10 @@ function url(value, path, {local = true} = {}) {
   return value;
 }
 
-/** Checks the rules for tools: {allow?, deny?}, lists of names where * stands for any characters. */
+/** Checks the rules for tools: {readOnly?, allow?, deny?}; the lists hold names where * stands for any characters. */
 export function validateTools(value, path = '/tools') {
-  fields(value, path, ['allow', 'deny']);
+  fields(value, path, ['readOnly', 'allow', 'deny']);
+  if (value.readOnly !== undefined && typeof value.readOnly !== 'boolean') fail(`${path}/readOnly`, 'expected true or false');
   for (const k of ['allow', 'deny']) if (value[k] !== undefined) texts(value[k], `${path}/${k}`);
   return value;
 }

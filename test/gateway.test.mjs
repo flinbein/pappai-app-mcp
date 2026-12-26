@@ -233,3 +233,23 @@ for (const [kind, make] of Object.entries(kinds)) test(`${kind}: another spellin
   await a.request('tools/call', {name: 'grow'});
   assert.ok((await a.request('tools/call', {name: 'get_new'})).result);
 });
+
+for (const era of ['legacy', 'modern']) test(`${era}: read-only tools are told by the marks of the server`, async t => {
+  const s = await httpServer(t, era, {marks: true}), config = {transport: 'http', url: s.url};
+  const a = await agent(t, config, {rules: [{readOnly: true}]});
+  assert.deepEqual((await a.request('tools/list')).result.tools.map(x => x.name), ['list_notes', 'turning', 'turn']);
+  assert.ok((await a.request('tools/call', {name: 'list_notes'})).result);
+  for (const name of ['drop_notes', 'get_echo', 'missing']) assert.match((await a.request('tools/call', {name})).error?.message ?? 'passed', /not available/);
+  assert.deepEqual(s.stats.calls, ['list_notes']);
+  // The profile narrows the rules of the connection.
+  const b = await agent(t, config, {rules: [{readOnly: true}, {allow: ['drop_notes', 'turn*']}]});
+  assert.deepEqual((await b.request('tools/list')).result.tools.map(x => x.name), ['turning', 'turn']);
+});
+
+test('a tool that loses its read-only mark is refused from then on', async t => {
+  const s = await httpServer(t, 'legacy', {marks: true}), a = await agent(t, {transport: 'http', url: s.url}, {rules: [{readOnly: true}]});
+  assert.ok((await a.request('tools/call', {name: 'turning'})).result);
+  await a.request('tools/call', {name: 'turn'});
+  for (let i = 0; i < 50 && !a.out.some(m => m.method === 'notifications/tools/list_changed'); i++) await new Promise(r => setTimeout(r, 20));
+  assert.match((await a.request('tools/call', {name: 'turning'})).error?.message ?? 'passed', /not available/);
+});

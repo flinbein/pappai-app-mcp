@@ -167,79 +167,149 @@ test('the address for redirect: app says what it needs, and a client secret can 
 
 const allowed = async w => (await w.methods['mcp.tools']({}, {signal: new AbortController().signal})).tools.map(t => t.name);
 
-test('tools are switched off and on with checkboxes', async t => {
+const marked = async (t, tools) => { const s = await httpServer(t, 'legacy', {marks: true}); return world(t, {size: {width: 120, height: 60}, config: {transport: 'http', url: s.url, ...(tools ? {tools} : {})}}); };
+const choose = async (w, steps) => { await w.focus('mode'); await w.key('enter'); await w.key('home'); for (let i = 0; i < steps; i++) await w.key('down'); return w.key('enter'); };
+const ALL = 0, READ_ONLY = 1, BY_HAND = 2;
+
+test('all tools are allowed and shown with their marks, and nothing can be ticked', async t => {
+  const w = await marked(t);
+  await w.shell.go('tools');
+  const f = await w.until(/\[✓\] list_notes/);
+  assert.match(f, /\[✓\] list_notes  read-only\s*\n.*The list_notes tool/);
+  assert.match(f, /\[✓\] drop_notes  destructive/);
+  assert.match(f, /\[✓\] get_echo  *[│█▄▀]?\s*\n/);
+  assert.match(f, /All 11 tools are allowed/);
+  assert.doesNotMatch(f, /Unselect all/);
+  assert.match(await w.click('] get_secret'), /\[✓\] get_secret/);
+  assert.ok(!w.shell.ui.ring.some(e => e.key.startsWith('tool:')));
+  await w.shell.go('status');
+  assert.equal(w.store.config.tools, undefined);
+});
+
+test('only read-only tools', async t => {
+  const w = await marked(t);
+  await w.shell.go('tools');
+  await w.until(/\[✓\] list_notes/);
+  const f = await choose(w, READ_ONLY);
+  assert.match(f, /3 of 11 tools are allowed/);
+  assert.match(f, /\[✓\] list_notes/); assert.match(f, /\[ \] drop_notes/); assert.match(f, /\[ \] get_echo/);
+  await w.save();
+  assert.deepEqual(w.store.config.tools, {readOnly: true});
+  assert.deepEqual((await allowed(w)).sort(), ['list_notes', 'turn', 'turning']);
+  await choose(w, ALL); await w.save();
+  assert.equal(w.store.config.tools, undefined);
+});
+
+test('a server without marks has no read-only tools, and the form says so', async t => {
   const s = await httpServer(t, 'legacy'), w = await world(t, {config: {transport: 'http', url: s.url}});
   await w.shell.go('tools');
-  await w.until(/\[✓\] get_secret/);
-  assert.match(await w.frame(), /Tools of the server/);
-  await w.click('] get_secret');
-  await w.save();
-  assert.deepEqual(w.store.config.tools, {deny: ['get_secret']});
-  assert.match(await w.until(/\[ \] get_secret/), /\[✓\] get_echo/);
-  await w.click('] get_secret');
-  await w.save();
-  assert.deepEqual(w.store.config.tools, {deny: []});
-  await w.focus('mode'); await w.key('enter'); await w.key('home'); await w.key('down'); await w.key('enter');
-  assert.match(await w.frame(), /No tools are allowed/);
-  await w.focus('allow'); await w.type('get_*');
-  let f = await w.frame();
-  assert.match(f, /\[✓\] get_echo/); assert.match(f, /\[ \] fail/); assert.doesNotMatch(f, /No tools are allowed/);
-  await w.focus('tool:fail'); await w.key('space');
-  await w.focus('tool:get_echo'); await w.key('space');
-  f = await w.frame();
-  assert.match(f, /get_echo.* matches a pattern/);
-  assert.match(f, /\[✓\] get_echo/);
-  await w.save();
-  assert.deepEqual(w.store.config.tools, {allow: ['get_*', 'fail']});
-  assert.deepEqual((await allowed(w)).sort(), ['fail', 'get_echo', 'get_secret']);
+  await w.until(/\[✓\] get_echo/);
+  assert.match(await choose(w, READ_ONLY), /marks no tool as read-only/);
 });
 
-test('a configuration with both lists is edited as two lists', async t => {
-  const s = await httpServer(t, 'legacy'), w = await world(t, {config: {transport: 'http', url: s.url, tools: {allow: ['get_*'], deny: ['get_secret']}}});
+test('tools are chosen by hand, starting from what was allowed', async t => {
+  const w = await marked(t, {readOnly: true});
   await w.shell.go('tools');
-  await w.until(/Tools of the server/);
-  for (let i = 0; i < 100 && !w.shell.ui.focusKey('tool:get_secret'); i++) await new Promise(r => setTimeout(r, 20));
-  assert.match(await w.frame(), /\[✓\] get_echo[^]*\[ \] get_secret/);
-  await w.focus('deny'); await w.key('end'); await w.key('enter'); await w.type('x');
+  await w.until(/\[✓\] list_notes/);
+  assert.match(await choose(w, BY_HAND), /3 of 11 tools are allowed/);
+  await w.click('] list_notes');
+  await w.click('] get_echo');
+  assert.match(await w.frame(), /3 of 11 tools are allowed/);
   await w.save();
-  assert.deepEqual(w.store.config.tools, {allow: ['get_*'], deny: ['get_secret', 'x']});
+  assert.deepEqual([...w.store.config.tools.allow].sort(), ['get_echo', 'turn', 'turning']);
+  assert.deepEqual((await allowed(w)).sort(), ['get_echo', 'turn', 'turning']);
+  assert.match(await w.click('Unselect all'), /No tools are allowed/);
+  assert.match(await w.click('Select all'), /11 of 11 tools are allowed/);
+  assert.match(await w.click('Select read-only'), /3 of 11 tools are allowed/);
+  // Another choice does not forget what was ticked.
+  await w.click('] list_notes');
+  await choose(w, ALL);
+  assert.match(await choose(w, BY_HAND), /\[ \] list_notes/);
 });
 
-test('the rules can be edited while the server is away', async t => {
+test('a search narrows the list and what the buttons change', async t => {
+  const w = await marked(t, {allow: ['fail']});
+  await w.shell.go('tools');
+  await w.until(/\[✓\] fail/);
+  await w.focus('find');
+  const f = await w.type('NOTES');
+  assert.match(f, /list_notes/); assert.match(f, /drop_notes/); assert.doesNotMatch(f, /get_echo|\] fail/);
+  assert.match(f, /1 of 11 tools are allowed · 2 shown/);
+  assert.equal(w.shell.ui.focused().key, 'find');
+  assert.match(await w.click('Select all'), /3 of 11 tools are allowed/);
+  await w.save();
+  assert.deepEqual([...w.store.config.tools.allow].sort(), ['drop_notes', 'fail', 'list_notes']);
+  await w.fill('find', 'nothing like it');
+  assert.match(await w.frame(), /No tool matches/);
+});
+
+test('a chosen tool that the server no longer has is named and kept', async t => {
+  const w = await marked(t, {allow: ['fail', 'gone']});
+  await w.shell.go('tools');
+  await w.until(/The server does not list: gone/);
+  await w.click('] get_echo');
+  await w.save();
+  assert.deepEqual([...w.store.config.tools.allow].sort(), ['fail', 'get_echo', 'gone']);
+  await w.click('Unselect all');
+  await w.save();
+  assert.deepEqual(w.store.config.tools, {allow: []});
+});
+
+test('rules that the form cannot edit are shown and kept until another choice', async t => {
+  const rules = {allow: ['get_*'], deny: ['get_secret']}, w = await marked(t, rules);
+  await w.shell.go('tools');
+  const f = await w.until(/\[✓\] get_echo/);
+  assert.match(f, /Rules from the configuration/); assert.match(f, /Allowed: get_\*/); assert.match(f, /Denied: get_secret/);
+  assert.match(f, /\[ \] get_secret/);
+  await w.shell.go('connection'); await w.fill('description', 'x'); await w.save();
+  assert.deepEqual(w.store.config.tools, rules);
+  await w.shell.go('tools');
+  await choose(w, BY_HAND);
+  await w.save();
+  assert.deepEqual(w.store.config.tools, {allow: ['get_echo']});
+  assert.doesNotMatch(await w.frame(), /Rules from the configuration/);
+});
+
+test('tools cannot be chosen by hand from a list that was never read', async t => {
   const w = await world(t, {config: {transport: 'http', url: 'http://127.0.0.1:9/mcp'}});
   await w.shell.go('tools');
   await w.until(/The list could not be read/);
-  await w.focus('mode'); await w.key('enter'); await w.key('end'); await w.key('enter');
-  await w.focus('deny'); await w.type('delete_*');
+  await choose(w, BY_HAND);
+  await w.save(/list of the server has not been read/);
+  assert.equal(w.store.config.tools, undefined);
+  await choose(w, READ_ONLY);
   await w.save();
-  assert.deepEqual(w.store.config.tools, {deny: ['delete_*']});
+  assert.deepEqual(w.store.config.tools, {readOnly: true});
 });
 
-test('long descriptions of tools stay on their lines', async t => {
-  const tools = Array.from({length: 60}, (_, i) => ({name: `tool_${i}`, description: `**Purpose:** ${'many words of a long description '.repeat(9)}`, allowed: true}));
+test('long descriptions of tools stand below the names and stay in place', async t => {
+  const tools = Array.from({length: 60}, (_, i) => ({name: `tool_${i}`, description: `**Purpose:** ${'many words of a long description '.repeat(19)}\n\nNOT SHOWN`, allowed: true}));
   const w = await world(t, {config: {transport: 'http', url}, wrap: real => async (name, input) => (name === 'mcp.tools' ? {tools} : real(name, input))});
   await w.shell.go('tools');
-  await w.until(/tool_3 /);
+  await w.until(/tool_1/);
   await w.wheel('Purpose', 'down', 9);
-  await w.resize(90, 30);
-  const f = await w.wheel('Purpose', 'down', 3), rows = f.split('\n').filter(l => l.includes('[✓]'));
-  assert.ok(rows.length > 10, f);
-  for (const r of rows) assert.match(r, /\[✓\] tool_\d+ +Purpose: many words/, f);
+  await w.resize(90, 40);
+  const f = await w.wheel('Purpose', 'down', 3), lines = f.split('\n'), at = lines.flatMap((l, i) => (l.includes('[✓]') ? [i] : [])).slice(0, -1);
+  assert.ok(at.length > 4, f);
+  for (const i of at) { assert.match(lines[i], /\[✓\] tool_\d+ /, f); assert.match(lines[i + 1], /Purpose: many words/, f); assert.match(lines[i + 3], /…/, f); assert.match(lines[i + 4], /\[✓\]/, f); }
+  assert.doesNotMatch(f, /NOT SHOWN/);
 });
 
 test('200 tools scroll with the focus and answer quickly', async t => {
   const tools = Array.from({length: 200}, (_, i) => ({name: `tool_${i}`, description: `Does\nthe \x1b[31mthing ${i}`, allowed: true}));
-  const w = await world(t, {config: {transport: 'http', url}, wrap: real => async (name, input) => (name === 'mcp.tools' ? {tools} : real(name, input))});
+  const w = await world(t, {config: {transport: 'http', url, tools: {allow: tools.map(t => t.name)}}, wrap: real => async (name, input) => (name === 'mcp.tools' ? {tools} : real(name, input))});
   await w.shell.go('tools');
-  await w.until(/tool_3 /);
+  await w.until(/tool_1 /);
   await w.focus('tool:tool_150');
-  assert.match(await w.frame(), /\[✓\] tool_150 +Does the .*thing 150/);
-  const since = performance.now();
+  assert.match(await w.frame(), /\[✓\] tool_150 *[│█▄▀]?\s*\n.*Does the .*thing 150/);
+  let since = performance.now();
   await w.key('space');
   assert.match(await w.frame(), /\[ \] tool_150/);
   assert.ok(performance.now() - since < 1000);
-  await w.focus('mode');
-  assert.match(await w.frame(), /199 of 200/);
+  await w.focus('find');
+  since = performance.now();
+  assert.match(await w.type('thing 19'), /199 of 200 tools are allowed · 11 shown/);
+  assert.ok(performance.now() - since < 4000, `${performance.now() - since} ms for 8 letters`);
 });
 
 for (const [choice, keys, check] of [
@@ -361,8 +431,10 @@ test('a slow sign-out does not take the focus from another page', async t => {
 });
 
 test('the tools stand before Discard and Save for the Tab key', async t => {
-  const s = await httpServer(t, 'legacy'), w = await world(t, {config: {transport: 'http', url: s.url}});
+  const s = await httpServer(t, 'legacy'), w = await world(t, {config: {transport: 'http', url: s.url, tools: {allow: ['fail']}}});
   await w.shell.go('tools'); await w.until(/\[✓\] fail/);
-  await w.focus('mode'); await w.key('tab');
+  await w.focus('mode');
+  for (const key of ['selectAll', 'unselectAll', 'selectReadOnly']) { await w.key('tab'); assert.equal(w.shell.ui.focused().key, key); }
+  await w.key('tab');
   assert.match(w.shell.ui.focused().key, /^tool:/);
 });

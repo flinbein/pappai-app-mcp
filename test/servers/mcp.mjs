@@ -7,12 +7,19 @@ import { z } from 'zod';
 
 export function server(stats = {calls: [], cancelled: 0}) {
   const s = new McpServer({name: 'upstream', version: '1.2.3'}, {instructions: 'Be nice.', capabilities: {logging: {}}});
-  const tool = (name, handler, inputSchema = z.object({})) => s.registerTool(name, {description: `The ${name} tool`, inputSchema}, async (input, ctx) => {
+  const tool = (name, handler, inputSchema = z.object({}), annotations) => s.registerTool(name, {description: `The ${name} tool`, inputSchema, ...(annotations ? {annotations} : {})}, async (input, ctx) => {
     stats.calls.push(name);
     return handler(input, ctx);
   });
   tool('get_echo', ({text}) => ({content: [{type: 'text', text}, {type: 'image', data: 'aGk=', mimeType: 'image/png'}], structuredContent: {text}, _meta: {'x/k': 1}}), z.object({text: z.string()}));
   tool('get_secret', () => ({content: []}));
+  // The marks of a server that has them; the other tools stay without.
+  if (stats.marks) {
+    tool('list_notes', () => ({content: []}), undefined, {readOnlyHint: true});
+    tool('drop_notes', () => ({content: []}), undefined, {readOnlyHint: false, destructiveHint: true});
+    const turning = tool('turning', () => ({content: []}), undefined, {readOnlyHint: true});
+    tool('turn', () => { turning.update({annotations: {readOnlyHint: false}}); return {content: []}; }, undefined, {readOnlyHint: true});
+  }
   s.server.setRequestHandler('logging/setLevel', async ({params}) => { stats.level = params.level; return {}; });
   tool('fail', () => ({content: [{type: 'text', text: 'broken'}], isError: true}));
   tool('steps', async (_, ctx) => {
@@ -32,8 +39,8 @@ export function server(stats = {calls: [], cancelled: 0}) {
 }
 
 /** era: 'legacy' (sessions, initialize) or 'modern' (2026-07-28 only). */
-export async function httpServer(t, era, {guard} = {}) {
-  const stats = {calls: [], cancelled: 0, requests: 0, sessions: new Map(), headers: []};
+export async function httpServer(t, era, {guard, marks = false} = {}) {
+  const stats = {marks, calls: [], cancelled: 0, requests: 0, sessions: new Map(), headers: []};
   const modern = era === 'modern' ? toNodeHandler(createMcpHandler(() => server(stats), {legacy: 'reject'})) : null;
   const http = createServer(async (req, res) => {
     stats.requests++;
