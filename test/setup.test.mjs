@@ -227,6 +227,21 @@ test('tools are chosen by hand, starting from what was allowed', async t => {
   assert.match(await choose(w, BY_HAND), /\[ \] list_notes/);
 });
 
+test('ticking tools does not move the list', async t => {
+  const w = await marked(t, {allow: ['fail']});
+  await w.resize(100, 26);
+  await w.shell.go('tools');
+  await w.until(/Find/);
+  for (let i = 0; i < 40 && !/\] fail/.test(await w.frame()); i++) await w.wheel('Tools of the server', 'down', 1).catch(() => w.wheel('] ', 'down', 1));
+  const {y} = await w.at('] fail'), top = w.shell.ui.scroll.scrollTop;
+  assert.ok(top > 0);
+  for (const pattern of [/\[ \] fail/, /\[✓\] fail/, /\[ \] fail/]) {
+    assert.match(await w.click('] fail'), pattern);
+    assert.equal((await w.at('] fail')).y, y);
+    assert.equal(w.shell.ui.scroll.scrollTop, top);
+  }
+});
+
 test('a search narrows the list and what the buttons change', async t => {
   const w = await marked(t, {allow: ['fail']});
   await w.shell.go('tools');

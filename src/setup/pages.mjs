@@ -177,14 +177,14 @@ function tools(app, ui, page) {
   function show(list) {
     if (byHand) d.selected ??= names(toolFilter(app.stored.config.tools));
     const gone = byHand ? d.selected.filter(name => !list.some(t => t.name === name)) : [];
-    const none = ui.callout(listed, 'warn', d.mode === 'readOnly' ? 'The server marks no tool as read-only.' : 'No tools are allowed.');
     if (gone.length) ui.text(listed, clean(`The server does not list: ${gone.join(', ')}`), {fg: theme.warn, wrapMode: 'word', marginBottom: 1});
     let shown = list, boxes = [], count;
     const paint = () => {
       const allowed = allows(), n = list.filter(allowed).length;
       for (const {tool, box} of boxes) box.set(allowed(tool));
-      none.visible = !n;
-      count.content = (n === list.length && !byHand ? `All ${n} tools are allowed` : `${n} of ${list.length} tools are allowed`) + (shown === list ? '' : ` · ${shown.length} shown`);
+      // The warning takes the place of the count: a line that comes and goes would move the list under the mouse.
+      count.fg = n ? theme.dim : theme.warn;
+      count.content = (!n ? (d.mode === 'readOnly' ? 'No tools are allowed: the server marks no tool as read-only' : 'No tools are allowed') : n === list.length && !byHand ? `All ${n} tools are allowed` : `${n} of ${list.length} tools are allowed`) + (shown === list ? '' : ` · ${shown.length} shown`);
     };
     if (byHand) {
       const row = ui.row(listed, {marginBottom: 1});
