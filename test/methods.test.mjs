@@ -10,8 +10,7 @@ import { oauthServer } from './servers/oauth.mjs';
 const settle = (ms = 50) => new Promise(r => setTimeout(r, ms));
 async function world({appUrl, online = true} = {}) {
   const store = Store.fromStdin('', async () => {}), events = [];
-  const runtime = {publish: async (name, data) => { events.push([name, data]); }, me: async () => ({id: 'SELF'}),
-    call: async (node, method) => { assert.deepEqual([node, method], ['SELF', '$.app.http.get']); if (appUrl instanceof Error) throw appUrl; return {url: appUrl ?? null}; }};
+  const runtime = {publish: async (name, data) => { events.push([name, data]); }, me: async () => ({id: 'SELF', ...(appUrl ? {url: appUrl} : {})})};
   const {methods, oauth} = createMethods({store, runtime, online: () => online});
   const ctx = {signal: new AbortController().signal};
   const run = (name, input = {}, extra = {}) => methods[name](input, {...ctx, ...extra});
@@ -72,6 +71,7 @@ test('without a network an http connection hints at the permit', async () => {
   await w.run('mcp.config.set', {config: {transport: 'http', url: 'https://x.example/mcp'}});
   const hint = 'The APP has no network: give it the permission {"network": true} and restart it';
   assert.equal((await w.run('mcp.status')).hint, hint);
+  assert.equal((await w.run('mcp.status')).network, false);
   // Not "fetch failed": everything that needs the server says what is missing. Nothing listens on port 1.
   await w.run('mcp.config.set', {config: {transport: 'http', url: 'http://127.0.0.1:1/mcp', auth: {type: 'oauth', redirect: 'paste'}}});
   for (const name of ['mcp.test', 'mcp.tools', 'mcp.authorize.start']) {
@@ -117,16 +117,13 @@ test('signing in without a terminal', async t => {
 });
 
 test('signing in that does not apply is explained', async () => {
-  const w = await world({appUrl: null});
+  const w = await world();
   await w.run('mcp.config.set', {config: {transport: 'stdio', command: 'x', auth: {type: 'command', login: {command: 'y'}}}});
   await assert.rejects(w.run('mcp.authorize.start'), {code: 'terminal_required'});
   await w.run('mcp.config.set', {config: {transport: 'stdio', command: 'x'}});
   await assert.rejects(w.run('mcp.authorize.start'), {code: 'not_applicable'});
   const app = {transport: 'http', url: 'http://localhost:1/mcp', auth: {type: 'oauth', redirect: 'app'}};
   await w.run('mcp.config.set', {config: app});
-  await assert.rejects(w.run('mcp.authorize.start'), {code: 'no_public_address', message: /http.*permission.*redirectUri/});
-  const denied = await world({appUrl: Object.assign(new Error('no'), {code: 'pappai.permission_denied'})});
-  await denied.run('mcp.config.set', {config: app});
-  await assert.rejects(denied.run('mcp.authorize.start'), {code: 'no_public_address'});
+  await assert.rejects(w.run('mcp.authorize.start'), {code: 'no_public_address', message: 'redirect: app needs a public address: give the APP the permission {"http": true}, or set auth.redirectUri'});
   assert.ok(MethodError);
 });

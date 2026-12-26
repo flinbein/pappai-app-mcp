@@ -1,6 +1,5 @@
 // The pages of the setup application. A page reads the draft and writes to it; the shell builds it again when it must.
 import { theme } from '@flinbein/pappai-tui/ui';
-import { NO_NETWORK } from '../config.mjs';
 import { toolFilter } from '../filter.mjs';
 import { needsSignIn } from './app.mjs';
 import { fromDraft, fromLine, fromLines, toLine, toLines } from './model.mjs';
@@ -26,7 +25,7 @@ const clean = text => text.replace(/[\0-\x1f\x7f-\x9f]+/g, ' ');
 const when = iso => new Date(iso).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
 export const pages = app => [
-  {id: 'connection', title: 'Connection', hint: 'Where the server is', render: (ui, page) => connection(app, ui, page)},
+  {id: 'connection', title: 'Connection', hint: 'Where the server is', render: (ui, page) => connection(app, ui, page), badge: () => (networkProblem(app) ? 'warn' : null)},
   {id: 'auth', title: 'Sign-in', hint: 'How the APP signs in', render: (ui, page) => signIn(app, ui, page), badge: () => (needsSignIn(app.status, app.stored.config) ? 'warn' : null)},
   {id: 'tools', title: 'Tools', hint: 'What agents may use', render: (ui, page) => tools(app, ui, page)},
   {id: 'status', title: 'Status', hint: 'How it works now', render: (ui, page) => state(app, ui, page), badge: () => (app.status.lastError ? 'err' : null)},
@@ -50,7 +49,14 @@ function rows(app, ui, parent, {list, prefix, labels, add, value}) {
 }
 const secret = (ui, parent, s, options) => ui.secret(parent, {set: s.set, value: s.value, onInput: v => { s.value = v; }, ...options});
 
+// What an HTTP server lacks to be reached, null when nothing: the permission, or the restart after it was given.
+const networkProblem = app => (app.draft.transport !== 'http' ? null
+  : !app.access.network ? 'The APP has no network permission, and an HTTP server cannot be reached without it: add {"network": true} to its permissions and restart it.'
+    : app.status.network === false ? 'The APP was started without the network: restart the APP to use its network permission. The form closes with it.' : null);
+const network = (app, ui, page) => { const text = networkProblem(app); if (text) ui.callout(page, 'warn', text); };
+
 function connection(app, ui, page) {
+  network(app, ui, page);
   const d = app.draft, server = ui.section(page, 'Server');
   ui.dropdown(server, {key: 'transport', label: 'Transport', value: d.transport, options: TRANSPORTS, onChange: v => { d.transport = v; app.shell.refresh('transport'); }});
   if (d.transport === 'http') {
@@ -79,7 +85,7 @@ function signIn(app, ui, page) {
     if (status.signedInAt && status.auth !== 'expired') ui.callout(page, 'ok', `Signed in since ${when(status.signedInAt)}${status.account ? ` as ${status.account}` : ''}${status.expiresAt ? `, until ${when(status.expiresAt)}` : ''}`);
     else ui.callout(page, 'warn', status.auth === 'expired' ? 'The sign-in has expired' : 'Not signed in');
   }
-  if (status.hint === NO_NETWORK) ui.callout(page, 'warn', NO_NETWORK);
+  network(app, ui, page);
   const method = ui.section(page, 'Method');
   ui.dropdown(method, {key: 'type', label: 'The server wants', value: type, options: SIGN_INS[d.transport], onChange: v => { d.auth[d.transport] = v; shell.refresh('type'); }});
   if (type === 'bearer') secret(ui, method, d.token, {key: 'token', label: 'Token'});
@@ -87,7 +93,11 @@ function signIn(app, ui, page) {
     value: (line, row, i, label) => secret(ui, line, row, {key: `header:${i}:value`, label, minWidth: 18, grow: 2})});
   if (type === 'oauth') {
     ui.dropdown(method, {key: 'redirect', label: 'After the browser', value: d.oauth.redirect, options: REDIRECTS, onChange: v => { d.oauth.redirect = v; shell.refresh('redirect'); }});
-    if (d.oauth.redirect === 'app') ui.callout(method, 'info', 'The APP needs the http permission and this rule, or a redirect address below:\n{"node": ".", "methods": "$.app.http.get"}');
+    if (d.oauth.redirect === 'app' && !d.oauth.redirectUri) {
+      const {http, url} = app.access;
+      if (url) ui.callout(method, 'info', `The browser returns to ${new URL('/oauth/callback', url)}`);
+      else ui.callout(method, 'warn', http ? 'This pappai has no public addresses for APPs: enter a redirect address below.' : 'The APP needs the permission {"http": true}, or a redirect address below.');
+    }
   }
   if (type === 'command') {
     ui.input(method, {key: 'login', label: 'Login command', value: d.login.command, hint: 'It runs in this APP with the environment of the server and keeps its files itself', onInput: v => { d.login.command = v; }});
@@ -169,7 +179,7 @@ function tools(app, ui, page) {
     } else if (!list) ui.text(listed, 'Reading the list…', {fg: theme.dim});
     else {
       count = ui.text(listed, '', {fg: theme.dim, marginBottom: 1});
-      boxes = list.map(t => ({name: t.name, box: ui.checkbox(listed, {key: `tool:${t.name}`, label: clean(`${t.name}  ${t.description ?? t.title ?? ''}`).slice(0, 160), value: true, onChange: on => toggle(t.name, on)})}));
+      boxes = list.map(t => ({name: t.name, box: ui.checkbox(listed, {key: `tool:${t.name}`, label: clean(t.name), detail: clean(t.description ?? t.title ?? '').replaceAll('**', '').slice(0, 300), value: true, onChange: on => toggle(t.name, on)})}));
       paint();
     }
   };

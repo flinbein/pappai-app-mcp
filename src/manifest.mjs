@@ -41,7 +41,7 @@ The owner sets the connection up with \`mcp.setup\`, a form in a terminal, or wi
 | \`oauth\` | http | \`redirect\`: \`paste\` (default) or \`app\`; \`scopes\`, \`clientId\`, \`clientSecret: {"secret": "NAME"}\`, \`redirectUri\` |
 | \`command\` | stdio | \`login: {command, args?}\`: a program that signs in and keeps its files itself |
 
-With \`oauth\`, sign in with \`mcp.authorize\` in a terminal, or with \`mcp.authorize.start\` and \`mcp.authorize.finish\`. \`paste\` returns the browser to an address on localhost that need not open: pass the address itself. \`app\` returns it to this APP's own host, which needs the \`http\` permission and the rule \`{"node": ".", "methods": "$.app.http.get"}\`, or a \`redirectUri\`.
+With \`oauth\`, sign in with \`mcp.authorize\` in a terminal, or with \`mcp.authorize.start\` and \`mcp.authorize.finish\`. \`paste\` returns the browser to an address on localhost that need not open: pass the address itself. \`app\` returns it to this APP's own host, which needs the permission \`{"http": true}\`, or a \`redirectUri\`.
 
 A stdio server runs inside this APP: it sees the files and the network of this APP, not the folder of the agent's session, and is trusted like the APP itself. The connection does not support requests from the server to the user (elicitation).`;
 

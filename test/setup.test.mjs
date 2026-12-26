@@ -8,7 +8,7 @@ import { httpServer } from './servers/mcp.mjs';
 import { oauthServer } from './servers/oauth.mjs';
 
 const ctrl = {ctrl: true}, SECRET = 'val-ue-9';
-async function world(t, {config, secrets, signIn = async () => 1, size, wrap = f => f, online = () => true} = {}) {
+async function world(t, {config, secrets, signIn = async () => 1, size, wrap = f => f, online = () => true, access = {network: true, http: true, url: 'https://app.example/'}} = {}) {
   const store = Store.fromStdin('', async () => {}), log = [];
   const {methods} = createMethods({store, runtime: {publish: async () => {}, me: async () => ({id: 'SELF'}), call: async () => ({url: null})}, online});
   if (config) await store.setConfig({config, secrets});
@@ -21,7 +21,7 @@ async function world(t, {config, secrets, signIn = async () => 1, size, wrap = f
   const seen = [], frame = async () => { const f = await s.frame(); seen.push(f); return f; };
   t.after(async () => { await s.close(); for (const f of seen) assert.ok(!f.includes(SECRET), 'a secret is on the screen'); });
   const w = {...s, frame, store, methods, log, exits: 0};
-  w.shell = await openSetup(s.renderer, {id: 'SELF', call: wrap(real, w), signIn: () => signIn(w), onExit: () => { w.exits++; }});
+  w.shell = await openSetup(s.renderer, {id: 'SELF', call: wrap(real, w), signIn: () => signIn(w), access: async () => ({...access}), accessMs: 20, onExit: () => { w.exits++; }});
   w.until = async pattern => { for (let i = 0; i < 100; i++) { const f = await frame(); if (pattern.test(f)) return f; await new Promise(r => setTimeout(r, 20)); } assert.fail(`${pattern} did not appear:\n${await frame()}`); };
   w.focus = key => { assert.ok(w.shell.ui.focusKey(key), `no field ${key}`); return frame(); };
   w.fill = async (key, text) => { await w.focus(key); await s.key('u', ctrl); await s.key('k', ctrl); await s.type(text); };
@@ -128,20 +128,38 @@ test('signing in: only what is saved, on the plain terminal, and the state is re
   assert.equal(w.store.oauth, null);
 });
 
-test('an APP without a network says so before the sign-in', async t => {
-  const w = await world(t, {config: {transport: 'http', url, auth: {type: 'oauth', redirect: 'paste'}}, online: () => false});
+test('an HTTP server needs the network: the form says so before anything is saved', async t => {
+  const access = {network: false, http: false}, w = await world(t, {access, online: () => false});
+  const missing = /no network permission[^]*\{"network": true\}[^]*restart/;
+  assert.match(await w.frame(), missing);
   await w.shell.go('auth');
-  assert.match(await w.frame(), /The APP has no network/);
+  assert.match(await w.frame(), missing);
+  // The permission may come while the form is open; the running APP gets the network only with a restart.
   await w.shell.go('connection');
-  await w.focus('description'); await w.type('x');
+  await w.focus('url'); await w.type(url);
+  access.network = true;
+  await w.until(/restart the APP/i);
+  assert.doesNotMatch(await w.frame(), /no network permission/);
+  assert.equal(w.shell.ui.focused().key, 'url');
+  assert.match(await w.frame(), /x\.example\/mcp/);
   await w.save(/Saved\. The APP has no network/);
+  // A program may do without.
+  access.network = false;
+  await w.until(/no network permission/);
+  await w.focus('transport'); await w.key('enter'); await w.key('down'); await w.key('enter');
+  assert.doesNotMatch(await w.frame(), /no network permission/);
 });
 
 test('the address for redirect: app says what it needs, and a client secret can be taken away', async t => {
   const auth = {type: 'oauth', redirect: 'app', clientId: 'id', clientSecret: {secret: 'CS'}};
-  const w = await world(t, {config: {transport: 'http', url, auth}, secrets: {CS: SECRET}});
+  const access = {network: true, http: false}, w = await world(t, {config: {transport: 'http', url, auth}, secrets: {CS: SECRET}, access});
   await w.shell.go('auth');
-  assert.match(await w.frame(), /\$\.app\.http\.get/);
+  assert.match(await w.frame(), /needs the permission \{"http": true\}, or a redirect address/);
+  access.http = true;
+  await w.until(/no public addresses for APPs/);
+  access.url = 'https://app.example/';
+  await w.until(/returns to https:\/\/app\.example\/oauth\/callback/);
+  assert.doesNotMatch(await w.frame(), /\$\.app\.http\.get/);
   await w.focus('clientSecret:remove'); await w.key('enter');
   await w.save();
   assert.deepEqual(w.store.config.auth, {type: 'oauth', redirect: 'app', clientId: 'id'});
@@ -195,6 +213,18 @@ test('the rules can be edited while the server is away', async t => {
   await w.focus('deny'); await w.type('delete_*');
   await w.save();
   assert.deepEqual(w.store.config.tools, {deny: ['delete_*']});
+});
+
+test('long descriptions of tools stay on their lines', async t => {
+  const tools = Array.from({length: 60}, (_, i) => ({name: `tool_${i}`, description: `**Purpose:** ${'many words of a long description '.repeat(9)}`, allowed: true}));
+  const w = await world(t, {config: {transport: 'http', url}, wrap: real => async (name, input) => (name === 'mcp.tools' ? {tools} : real(name, input))});
+  await w.shell.go('tools');
+  await w.until(/tool_3 /);
+  await w.wheel('Purpose', 'down', 9);
+  await w.resize(90, 30);
+  const f = await w.wheel('Purpose', 'down', 3), rows = f.split('\n').filter(l => l.includes('[✓]'));
+  assert.ok(rows.length > 10, f);
+  for (const r of rows) assert.match(r, /\[✓\] tool_\d+ +Purpose: many words/, f);
 });
 
 test('200 tools scroll with the focus and answer quickly', async t => {

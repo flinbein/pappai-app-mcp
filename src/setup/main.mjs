@@ -12,7 +12,13 @@ try {
   const {id} = await app.request('me');
   screen = await openScreen();
   const { openSetup } = await import('./app.mjs');
-  await openSetup(screen.renderer, {id, call: (method, input = {}) => app.call(id, method, input), signIn: () => screen.runOutside('/bin/sh', ['-c', SIGN_IN, 'sh', id]), onExit: screen.close});
+  // What the APP may do and its public address, as of now: the permissions can change while the form is open.
+  const access = async () => {
+    const allowed = async type => (await app.request('checkPermissions', {action: {type}})).allowed;
+    const [network, http, {url}] = await Promise.all([allowed('network'), allowed('http'), app.request('me')]);
+    return {network, http, url};
+  };
+  await openSetup(screen.renderer, {access, id, call: (method, input = {}) => app.call(id, method, input), signIn: () => screen.runOutside('/bin/sh', ['-c', SIGN_IN, 'sh', id]), onExit: screen.close});
   await screen.closed;
 } catch (e) {
   // The message must come after the screen: it goes away with everything on it.

@@ -12,16 +12,18 @@ import { pages } from './pages.mjs';
  * @param {string} options.id the APP
  * @param {(method: string, input?: object) => Promise<any>} options.call calls a method of the APP
  * @param {() => Promise<number>} options.signIn signs in on the plain terminal, returns the exit code
+ * @param {() => Promise<{network: boolean, http: boolean, url?: string}>} options.access the permissions and the public address of the APP
+ * @param {number} [options.accessMs] how often they are read
  * @param {() => void} options.onExit
  */
-export async function openSetup(renderer, {id, call, signIn, onExit}) {
+export async function openSetup(renderer, {id, call, signIn, access, accessMs = 3000, onExit}) {
   // tools: {list?, error?, reading?} of the stored connection, null to read it again; tested: the last test of it;
   // overwrites: the draft replaces a version that somebody else saved.
-  const app = {id, call, signIn, draft: null, stored: null, status: null, saved: null, tools: null, tested: null, overwrites: false};
+  const app = {id, call, draft: null, stored: null, status: null, access: null, saved: null, tools: null, tested: null, overwrites: false};
   const snapshot = draft => JSON.stringify(fromDraft(draft));
   app.reset = () => { app.overwrites = false; app.draft = toDraft(app.stored.config, app.stored.secrets); app.saved = snapshot(app.draft); };
   app.load = async () => {
-    [app.stored, app.status] = await Promise.all([call('mcp.config.get'), call('mcp.status')]);
+    [app.stored, app.status, app.access] = await Promise.all([call('mcp.config.get'), call('mcp.status'), access()]);
     app.tested = null;
     app.reset();
   };
@@ -29,6 +31,20 @@ export async function openSetup(renderer, {id, call, signIn, onExit}) {
   app.isDirty = () => snapshot(app.draft) !== app.saved;
   await app.load();
   const shell = app.shell = openShell(renderer, {title: ['MCP connection', 'setup'], pages: pages(app), isDirty: app.isDirty, onSave: save, onDiscard: app.reset, onExit});
+
+  // The page shows a permission that was given meanwhile. A failed reading, as during a restart, changes nothing.
+  let reading = false, away = false;
+  app.signIn = async () => { away = true; try { return await signIn(); } finally { away = false; } };
+  const timer = setInterval(async () => {
+    if (reading || away) return;
+    reading = true;
+    try {
+      const now = await access();
+      if (!isDeepStrictEqual(now, app.access) && !away && !renderer.isDestroyed) { app.access = now; shell.refresh(); }
+    } catch { /* the next one may work */ } finally { reading = false; }
+  }, accessMs);
+  timer.unref();
+  renderer.once('destroy', () => clearInterval(timer));
 
   /** Runs an action of a page and tells what went wrong. */
   app.act = async (text, fn) => { try { return await shell.busy(text, fn()); } catch (e) { shell.note(e.message, 'err'); return undefined; } };

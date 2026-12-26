@@ -160,6 +160,10 @@ test('mcp.setup on a real terminal: configure, test, sign in and leave', async t
 
   await until(/Where the server is/);
   const first = performance.now() - since;
+  // The real permissions, read by the form itself while it is open.
+  await until(/no network permission/);
+  await w.own('$.permissions.set', {permissions: [{network: true}]});
+  await until(/started without the network/);
   console.log(`first frame of mcp.setup after ${Math.round(first)} ms`);
   assert.ok(first < 3000);
   assert.equal(term.buffer.active.type, 'alternate');

@@ -30,6 +30,7 @@ The same form opens in the terminal of the panel. It sets the server, the sign-i
 - Values of secrets are shown as dots while they are typed and never after they are saved: a stored one can only be replaced.
 - Saving closes the open connections, and agents reconnect. A changed address or sign-in method forgets the current sign-in.
 - **Sign in** leaves the form for the plain terminal, where the address can be selected and copied whole, and then comes back.
+- The form warns when an HTTP server is chosen and the APP has no `network` permission, or got it after its start and must be restarted. A restart closes the form.
 - If somebody else changed the configuration in the meantime, the form asks which version to keep.
 
 ## Configure without a terminal
@@ -65,7 +66,7 @@ The panel shows the same method as a form. `secrets` holds the values and the co
 ### Signing in
 
 - **`oauth`**: run `pappai call APP mcp.authorize --tty`, open the address, and paste the address the browser ends up at. That page on `http://localhost:33418/callback` does not open, which is expected. Without a terminal, `mcp.authorize.start` returns the address and `mcp.authorize.finish({url})` takes the one to paste.
-- With `redirect: "app"` the browser returns to the APP's own host and nothing is pasted. The APP then needs the `http` permission and the rule `{"node": ".", "methods": "$.app.http.get"}`, or a `redirectUri` that leads to its `/oauth/callback`.
+- With `redirect: "app"` the browser returns to the APP's own host and nothing is pasted. The APP then needs the permission `{"http": true}`, or a `redirectUri` that leads to its `/oauth/callback`.
 - A server that does not register clients itself needs `clientId`. Register a client there with the redirect address above.
 - **`command`**: `mcp.authorize` runs the login program in the APP. When the browser ends up at an address on localhost, paste it: the APP passes it to the program. The program keeps its files itself, so give the APP a writable folder and set `HOME` in `env`.
 

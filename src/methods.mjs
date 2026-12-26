@@ -73,9 +73,8 @@ export function createMethods({store, runtime, online = hasNetwork}) {
   async function redirectUri({redirect, redirectUri: preset}) {
     if (preset) return preset;
     if (redirect === 'paste') return PASTE_URI;
-    let url = null;
-    try { ({url} = await runtime.call((await runtime.me()).id, '$.app.http.get')); } catch (e) { if (e.code !== 'pappai.permission_denied') throw e; }
-    if (!url) throw new MethodError('no_public_address', 'redirect: app needs a public address: give the APP the http permission and the rule {"node": ".", "methods": "$.app.http.get"}, or set auth.redirectUri');
+    const {url} = await runtime.me();
+    if (!url) throw new MethodError('no_public_address', 'redirect: app needs a public address: give the APP the permission {"http": true}, or set auth.redirectUri');
     return new URL('/oauth/callback', url).href;
   }
 
@@ -101,7 +100,7 @@ export function createMethods({store, runtime, online = hasNetwork}) {
     'mcp.status': async () => {
       const state = auth(), advice = hint(state);
       return {configured: !!store.config, ...(store.config ? {transport: store.config.transport} : {}), auth: state, ...(store.config?.auth.type === 'oauth' ? oauth.details : {}),
-        ...(upstream.lastError ? {lastError: upstream.lastError} : {}), uses: uses.size, ...(advice ? {hint: advice} : {})};
+        ...(upstream.lastError ? {lastError: upstream.lastError} : {}), uses: uses.size, ...(online() ? {} : {network: false}), ...(advice ? {hint: advice} : {})};
     },
 
     'mcp.tools': ({all = false}, {signal}) => withClient(signal, async client => ({tools: (await listTools(client, signal)).filter(t => all || t.allowed)
