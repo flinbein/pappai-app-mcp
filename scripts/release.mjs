@@ -15,7 +15,7 @@ export function releaseVersion(base, run) {
 }
 
 export function publicationTag(version, latest) {
-  if (!latest) return 'latest';
+  if (!latest || latest === '0.0.0-stage') return 'latest';
   const a = parts(version), b = parts(latest);
   for (let i = 0; i < 3; i++) {
     if (a[i] !== b[i]) return a[i] > b[i] ? 'latest' : 'backfill';
