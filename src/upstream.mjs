@@ -9,6 +9,7 @@ const CONNECT_MS = 30_000;
 // for an older revision well before that.
 const STDIO_PROBE_MS = 5000;
 const STDERR_TAIL = 2048;
+const MAX_PAGES = 100;
 
 export class Upstream {
   #store; #oauth; #prior = null;
@@ -68,6 +69,19 @@ export class Upstream {
     // With a known 2026 server no request was made yet, so nothing is proved.
     if (prior?.kind !== 'modern') this.lastError = null;
     return client;
+  }
+
+  /** The tools of the server, from all pages. */
+  async listTools(client, options) {
+    if (!client.getServerCapabilities()?.tools) return [];
+    const all = [];
+    let cursor;
+    for (let i = 0; i < MAX_PAGES; i++) {
+      const page = await client.request({method: 'tools/list', params: cursor ? {cursor} : {}}, options);
+      all.push(...page.tools);
+      if (!(cursor = page.nextCursor)) break;
+    }
+    return all;
   }
 
   /** Closes a connection, ending its session on the server. */

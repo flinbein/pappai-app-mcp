@@ -35,15 +35,25 @@ export async function serve({client, upstream, filter, stdin, stdout, signal}) {
   const ended = new Promise((resolve, reject) => { finish = error => { if (error) reject(error); else resolve(); }; });
   const gone = message => finish(upstream.fail(new MethodError('mcp_unavailable', message)));
 
+  // A server may answer to spellings that it does not list (listTeams, list_teams), and the rules only know the listed
+  // ones. So under rules only a listed name passes; an unknown one may have appeared since, hence the second look.
+  let listed = new Set();
+  const available = async (name, options) => {
+    if (!filter(name)) return false;
+    if (!filter.limited || listed.has(name)) return true;
+    listed = new Set((await upstream.listTools(client, options)).map(t => t.name));
+    return listed.has(name);
+  };
+
   const forward = async ({method, params}, ctx) => {
     if (!methods.has(method)) throw new ProtocolError(ProtocolErrorCode.MethodNotFound, 'Method not found');
-    if (method === 'tools/call' && !filter(params?.name)) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Tool ${params?.name} is not available`);
     const {progressToken, ...meta} = ctx.mcpReq._meta ?? params?._meta ?? {};
     const {_meta, ...rest} = params ?? {};
     const input = {...rest, ...(Object.keys(meta).length ? {_meta: meta} : {})};
     const options = {signal: ctx.mcpReq.signal, timeout: REQUEST_MS,
       ...(progressToken !== undefined ? {onprogress: p => { void ctx.mcpReq.notify({method: 'notifications/progress', params: {...p, progressToken}}).catch(() => {}); }} : {})};
     try {
+      if (method === 'tools/call' && !await available(params?.name, {signal: options.signal, timeout: REQUEST_MS})) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Tool ${params?.name} is not available`);
       // The 2026 revision wants headers made from the tool's schema, which callTool adds.
       const result = modern && method === 'tools/call' ? await client.callTool(input, options) : await client.request({method, params: input}, anything, options);
       upstream.lastError = null;

@@ -23,6 +23,9 @@ export function server(stats = {calls: [], cancelled: 0}) {
   tool('wait', (_, ctx) => new Promise(r => ctx.mcpReq.signal.addEventListener('abort', () => { stats.cancelled++; r({content: []}); })));
   tool('grow', () => { tool('get_new', () => ({content: []})); return {content: []}; });
   tool('exit', () => process.exit(3));
+  // Some servers also answer to spellings that they do not list.
+  const handlers = s.server._requestHandlers, call = handlers.get('tools/call');
+  handlers.set('tools/call', (r, ctx) => call(r.params.name === 'getSecret' ? {...r, params: {...r.params, name: 'get_secret'}} : r, ctx));
   s.registerResource('note', 'note://1', {description: 'A note'}, async uri => ({contents: [{uri: uri.href, text: 'hello'}]}));
   s.registerPrompt('ask', {description: 'A prompt', argsSchema: z.object({q: z.string()})}, async ({q}) => ({messages: [{role: 'user', content: {type: 'text', text: q}}]}));
   return s;

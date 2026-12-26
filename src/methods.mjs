@@ -8,7 +8,6 @@ import { OAuth, PASTE_URI } from './oauth.mjs';
 import { Upstream } from './upstream.mjs';
 
 const hasNetwork = () => Object.values(networkInterfaces()).flat().some(i => i && !i.internal);
-const MAX_PAGES = 100;
 
 /** online: whether the process has a network, for the hint of mcp.status. */
 export function createMethods({store, runtime, online = hasNetwork}) {
@@ -60,15 +59,7 @@ export function createMethods({store, runtime, online = hasNetwork}) {
   }
 
   async function listTools(client, signal) {
-    if (!client.getServerCapabilities()?.tools) return [];
-    const all = [];
-    let cursor;
-    for (let i = 0; i < MAX_PAGES; i++) {
-      const page = await client.request({method: 'tools/list', params: cursor ? {cursor} : {}}, {signal});
-      all.push(...page.tools);
-      if (!(cursor = page.nextCursor)) break;
-    }
-    return all.filter(t => toolFilter(store.config.tools)(t.name));
+    return (await upstream.listTools(client, {signal})).filter(t => toolFilter(store.config.tools)(t.name));
   }
 
   async function redirectUri({redirect, redirectUri: preset}) {

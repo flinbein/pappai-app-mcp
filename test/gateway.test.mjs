@@ -217,3 +217,19 @@ for (const era of ['legacy', 'modern']) test(`${era}: one failure is forgotten a
   assert.ok((await a.request('tools/list')).result);
   assert.equal(a.upstream.lastError, null);
 });
+
+for (const [kind, make] of Object.entries(kinds)) test(`${kind}: another spelling of a denied tool is refused`, async t => {
+  const {config} = await make(t);
+  const open = await agent(t, config);
+  assert.ok((await open.request('tools/call', {name: 'getSecret'})).result, 'without rules the server decides');
+  for (const rule of [{deny: ['get_secret']}, {allow: ['get*'], deny: ['get_secret']}, {allow: ['getS*']}]) {
+    const a = await agent(t, config, {rules: [rule]});
+    assert.match((await a.request('tools/call', {name: 'getSecret'})).error?.message ?? 'passed', /not available/);
+  }
+  const a = await agent(t, config, {rules: [{deny: ['get_secret']}]});
+  assert.ok((await a.request('tools/call', {name: 'get_echo', arguments: {text: 'x'}})).result);
+  if (kind === 'modern') return;
+  // A tool that appears later is found.
+  await a.request('tools/call', {name: 'grow'});
+  assert.ok((await a.request('tools/call', {name: 'get_new'})).result);
+});
