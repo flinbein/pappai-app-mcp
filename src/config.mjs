@@ -115,3 +115,6 @@ export function secretNames({auth, env = {}}) {
     .filter(v => isObject(v)).map(v => v.secret);
   return [...new Set(names)].sort();
 }
+
+/** The network of a process is fixed when it starts, hence the restart. */
+export const NO_NETWORK = 'The APP has no network: give it the permission {"network": true} and restart it';

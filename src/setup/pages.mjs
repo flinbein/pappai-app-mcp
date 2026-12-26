@@ -1,5 +1,6 @@
 // The pages of the setup application. A page reads the draft and writes to it; the shell builds it again when it must.
 import { theme } from '@flinbein/pappai-tui/ui';
+import { NO_NETWORK } from '../config.mjs';
 import { toolFilter } from '../filter.mjs';
 import { needsSignIn } from './app.mjs';
 import { fromDraft, fromLine, fromLines, toLine, toLines } from './model.mjs';
@@ -78,6 +79,7 @@ function signIn(app, ui, page) {
     if (status.signedInAt && status.auth !== 'expired') ui.callout(page, 'ok', `Signed in since ${when(status.signedInAt)}${status.account ? ` as ${status.account}` : ''}${status.expiresAt ? `, until ${when(status.expiresAt)}` : ''}`);
     else ui.callout(page, 'warn', status.auth === 'expired' ? 'The sign-in has expired' : 'Not signed in');
   }
+  if (status.hint === NO_NETWORK) ui.callout(page, 'warn', NO_NETWORK);
   const method = ui.section(page, 'Method');
   ui.dropdown(method, {key: 'type', label: 'The server wants', value: type, options: SIGN_INS[d.transport], onChange: v => { d.auth[d.transport] = v; shell.refresh('type'); }});
   if (type === 'bearer') secret(ui, method, d.token, {key: 'token', label: 'Token'});

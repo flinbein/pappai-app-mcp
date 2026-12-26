@@ -2,7 +2,7 @@
 // its methods and never gets the value of a stored secret.
 import { isDeepStrictEqual } from 'node:util';
 import { openShell } from '@flinbein/pappai-tui/shell';
-import { secretNames } from '../config.mjs';
+import { NO_NETWORK, secretNames } from '../config.mjs';
 import { fieldOf, fromDraft, toDraft } from './model.mjs';
 import { pages } from './pages.mjs';
 
@@ -73,6 +73,7 @@ export async function openSetup(renderer, {id, call, signIn, onExit}) {
     const kept = overwrites ? app.stored.secrets.filter(s => s.set && !Object.hasOwn(secrets, s.name)).map(s => s.name) : [];
     if (result.missingSecrets.length) shell.note(`Saved.${closed} Secrets without a value: ${result.missingSecrets.join(', ')}`, 'warn');
     else if (kept.length) shell.note(`Saved.${closed} The secrets keep the values set elsewhere: ${kept.join(', ')}. Check them.`, 'warn');
+    else if (app.status.hint === NO_NETWORK) shell.note(`Saved.${closed} ${NO_NETWORK}`, 'warn');
     else if (needsSignIn(app.status, app.stored.config)) shell.note(`Saved.${closed} Sign in on the page Sign-in.`, 'warn');
     else shell.note(`Saved.${closed}`);
   }

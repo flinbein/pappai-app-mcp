@@ -2,8 +2,9 @@
 import { openScreen } from '@flinbein/pappai-tui/screen';
 import { connectApp } from '@flinbein/pappai-agent-kit/runtime';
 
-// $1: the APP. The text of the sign-in stays readable until Enter.
-const SIGN_IN = 'pappai call "$1" mcp.authorize --tty; code=$?; printf "\\nPress Enter to return to the setup. "; read -r _; exit $code';
+// $1: the APP. The text of the sign-in stays readable until Enter. The program itself says why it failed; the error of
+// the call, which only repeats its status, is not shown, every other one is.
+const SIGN_IN = '{ err=$(pappai call "$1" mcp.authorize --tty 2>&1 >&3 3>&-); code=$?; } 3>&1; case $err in *"The handler exited with status"*) ;; ?*) printf "%s\\n" "$err" ;; esac; printf "\\nPress Enter to return to the setup. "; read -r _; exit $code';
 
 const app = connectApp();
 let screen;

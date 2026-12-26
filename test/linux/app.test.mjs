@@ -192,6 +192,12 @@ test('mcp.setup on a real terminal: configure, test, sign in and leave', async t
   // Ctrl+C in the sign-in ends only the sign-in.
   await click('Sign in', 2); await until(/Code\?/); await keys('\x03'); await until(/Press Enter/); await keys('\r');
   await until(/The sign-in did not finish/);
+  // A failed sign-in shows what the program said, without the error object of the call.
+  await click('Arguments', 5, 2); await keys('\x1b[B'); await keys('\x1b[F'); await keys('; echo REFUSED; exit 3'); await keys('\x13'); await until(/Saved\./);
+  await click('Sign in', 2); await until(/Code\?/); await keys('abc\r');
+  await until(/REFUSED[^]*Press Enter/);
+  assert.doesNotMatch(lines().join('\n').split('REFUSED').at(-1), /pappai\.failed/);
+  await keys('\r'); await until(/The sign-in did not finish/);
 
   await keys('\x03');
   await until(() => code !== undefined);

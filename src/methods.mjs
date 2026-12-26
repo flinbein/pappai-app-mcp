@@ -2,7 +2,7 @@
 import { networkInterfaces } from 'node:os';
 import { MethodError } from '@flinbein/pappai-agent-kit/runtime';
 import { UnauthorizedError } from '@modelcontextprotocol/client';
-import { validateTools } from './config.mjs';
+import { NO_NETWORK, validateTools } from './config.mjs';
 import { toolFilter } from './filter.mjs';
 import { serve } from './gateway.mjs';
 import { OAuth, PASTE_URI } from './oauth.mjs';
@@ -29,20 +29,24 @@ export function createMethods({store, runtime, online = hasNetwork}) {
     return upstream.lastError ? 'error' : 'ok';
   }
 
+  const offline = () => store.config?.transport === 'http' && !online();
+
   function hint(state) {
     if (!store.config) return 'Set the connection up with mcp.setup in a terminal, or with mcp.config.set';
     if (store.missingSecrets.length) return `Secrets that are not set: ${store.missingSecrets.join(', ')}`;
-    if (store.config.transport === 'http' && !online()) return 'The APP needs the network permission';
+    if (offline()) return NO_NETWORK;
     if (state === 'missing' || state === 'expired') return 'Sign in with mcp.authorize, or with mcp.authorize.start and mcp.authorize.finish';
     return undefined;
   }
 
   const configured = () => { if (!store.config) throw new MethodError('not_configured', 'The MCP connection is not configured'); return store.config; };
 
-  // The library reports what a server or a network said; none of it may carry a secret out.
+  // The library reports what a server or a network said; none of it may carry a secret out. Without a network it knows
+  // only that a request failed.
+  const messageOf = e => (e.code === 'mcp_unavailable' && offline() ? NO_NETWORK : upstream.redact(e.message));
   const clean = fn => async (...args) => {
     try { return await fn(...args); } catch (e) {
-      if (e instanceof MethodError) e.message = upstream.redact(e.message);
+      if (e instanceof MethodError) e.message = messageOf(e);
       throw e;
     }
   };
@@ -113,7 +117,7 @@ export function createMethods({store, runtime, online = hasNetwork}) {
         });
       } catch (e) {
         if (!(e instanceof MethodError)) throw e;
-        return {ok: false, ms: ms(), error: {code: e.code, message: upstream.redact(e.message)}};
+        return {ok: false, ms: ms(), error: {code: e.code, message: messageOf(e)}};
       }
     },
 

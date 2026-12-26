@@ -8,9 +8,9 @@ import { httpServer } from './servers/mcp.mjs';
 import { oauthServer } from './servers/oauth.mjs';
 
 const ctrl = {ctrl: true}, SECRET = 'val-ue-9';
-async function world(t, {config, secrets, signIn = async () => 1, size, wrap = f => f} = {}) {
+async function world(t, {config, secrets, signIn = async () => 1, size, wrap = f => f, online = () => true} = {}) {
   const store = Store.fromStdin('', async () => {}), log = [];
-  const {methods} = createMethods({store, runtime: {publish: async () => {}, me: async () => ({id: 'SELF'}), call: async () => ({url: null})}, online: () => true});
+  const {methods} = createMethods({store, runtime: {publish: async () => {}, me: async () => ({id: 'SELF'}), call: async () => ({url: null})}, online});
   if (config) await store.setConfig({config, secrets});
   const real = async (name, input = {}) => {
     log.push([name, input]);
@@ -126,6 +126,15 @@ test('signing in: only what is saved, on the plain terminal, and the state is re
   await w.key('enter');
   await w.until(/Not signed in/);
   assert.equal(w.store.oauth, null);
+});
+
+test('an APP without a network says so before the sign-in', async t => {
+  const w = await world(t, {config: {transport: 'http', url, auth: {type: 'oauth', redirect: 'paste'}}, online: () => false});
+  await w.shell.go('auth');
+  assert.match(await w.frame(), /The APP has no network/);
+  await w.shell.go('connection');
+  await w.focus('description'); await w.type('x');
+  await w.save(/Saved\. The APP has no network/);
 });
 
 test('the address for redirect: app says what it needs, and a client secret can be taken away', async t => {

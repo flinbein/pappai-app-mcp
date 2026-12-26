@@ -10,7 +10,7 @@ The package needs Node 26.4 or later inside pappai. Install it once in a folder 
 npm install --prefix /workspace/pkgs @flinbein/pappai-app-mcp
 ```
 
-Create an APP that can read this folder, and give it the `network` permission if the server is remote. Then configure and start it:
+Create an APP that can read this folder, and give it the permission `{"network": true}` if the server is remote (restart the APP if you add it later). Then configure and start it:
 
 ```sh
 pappai setup APP -- node /workspace/pkgs/node_modules/@flinbein/pappai-app-mcp/bin/setup.mjs

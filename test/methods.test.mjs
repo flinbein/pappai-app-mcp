@@ -70,7 +70,14 @@ test('test, tools and status follow the server', async t => {
 test('without a network an http connection hints at the permit', async () => {
   const w = await world({online: false});
   await w.run('mcp.config.set', {config: {transport: 'http', url: 'https://x.example/mcp'}});
-  assert.equal((await w.run('mcp.status')).hint, 'The APP needs the network permission');
+  const hint = 'The APP has no network: give it the permission {"network": true} and restart it';
+  assert.equal((await w.run('mcp.status')).hint, hint);
+  // Not "fetch failed": everything that needs the server says what is missing. Nothing listens on port 1.
+  await w.run('mcp.config.set', {config: {transport: 'http', url: 'http://127.0.0.1:1/mcp', auth: {type: 'oauth', redirect: 'paste'}}});
+  for (const name of ['mcp.test', 'mcp.tools', 'mcp.authorize.start']) {
+    const {error} = await w.run(name).catch(e => ({error: e}));
+    assert.deepEqual([name, error.code, error.message], [name, 'mcp_unavailable', hint]);
+  }
 });
 
 test('uses are counted, and a new configuration ends them', async t => {
