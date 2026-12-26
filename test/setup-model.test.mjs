@@ -44,6 +44,8 @@ test('secrets get names', () => {
   d.auth.http = 'oauth'; d.oauth.clientId = 'id'; d.oauth.clientSecret.value = 'cs';
   assert.deepEqual(fromDraft(d).secrets, {CLIENT_SECRET: 'cs'});
   d.oauth.clientId = '';
+  assert.deepEqual(fromDraft(d).problems, [{page: 'auth', key: 'clientId', message: 'A client secret needs a client ID'}]);
+  d.oauth.clientSecret.value = '';
   assert.deepEqual(fromDraft(d), {config: {...http, auth: {type: 'oauth', redirect: 'paste'}}, secrets: {}, problems: []});
 });
 
@@ -88,4 +90,12 @@ test('a wrong field is found by its path', () => {
   assert.equal(at('/secrets/SS'), 'connection env:3:value');
   d.transport = 'http'; d.auth.http = 'headers';
   assert.equal(at('/secrets/H'), 'auth header:0:value');
+});
+
+test('a new value for a secret that two rows share is given to its row only', () => {
+  const headers = {A: {secret: 'K'}, B: {secret: 'K'}}, d = toDraft({...http, auth: {type: 'headers', headers}}, [{name: 'K', set: true}]);
+  d.headers[0].value = 'va';
+  assert.deepEqual([fromDraft(d).config.auth.headers, fromDraft(d).secrets], [{A: {secret: 'A'}, B: {secret: 'K'}}, {A: 'va'}]);
+  d.headers[1].value = 'vb';
+  assert.deepEqual(fromDraft(d).secrets, {A: 'va', B: 'vb'});
 });

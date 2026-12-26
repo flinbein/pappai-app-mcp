@@ -2,12 +2,14 @@
 // for, and the field that an error of the configuration belongs to.
 
 /** Items as lines of a text field. \n is a line break inside an item, "" an empty item; \\ is needed only before these. */
+export const toLine = text => text.replace(/\\(?=[\\nr\n\r])/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+export const fromLine = line => line.replace(/\\([\\nr])/g, (_, c) => ({n: '\n', r: '\r'})[c] ?? c);
 export const toLines = list => list.map(item => {
-  const line = item.replace(/\\(?=[\\nr\n\r])/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+  const line = toLine(item);
   return line === '' ? '""' : /^\\*""$/.test(line) ? '\\' + line : line;
 }).join('\n');
 export const fromLines = text => text.split('\n').filter(Boolean).map(line => line === '""' ? ''
-  : (/^\\+""$/.test(line) ? line.slice(1) : line).replace(/\\([\\nr])/g, (_, c) => ({n: '\n', r: '\r'})[c] ?? c));
+  : fromLine(/^\\+""$/.test(line) ? line.slice(1) : line));
 
 /**
  * A secret in the form: `secretName` is its name in the stored configuration, `set` whether it has a value there,
@@ -43,8 +45,11 @@ export function fromDraft(draft) {
   const {origin} = draft, problems = [], secrets = {};
   // A new secret must not take the name of a stored one: it would get its value.
   const taken = new Set([...draft.storedNames, ...[draft.token, draft.oauth.clientSecret, ...draft.env, ...draft.headers].map(s => s.secretName)]);
+  // A new value is for its row only, also where two rows shared one secret.
+  const names = [...draft.env, ...draft.headers].map(s => s.secretName).filter(Boolean);
+  const shared = secret => names.filter(n => n === secret.secretName).length > 1;
   const name = (secret, wish) => {
-    let result = secret.secretName;
+    let result = secret.value && shared(secret) ? undefined : secret.secretName;
     if (result === undefined) {
       const base = wish.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) || 'SECRET';
       result = base;
@@ -85,6 +90,7 @@ export function fromDraft(draft) {
     headers: () => ({headers: rows(draft.headers, 'auth', 'header', row => ({secret: name(row, row.name)}))}),
     oauth: () => {
       const {redirect, scopes, clientId, clientSecret, redirectUri} = draft.oauth;
+      if (clientSecret.value && !clientId) problems.push({page: 'auth', key: 'clientId', message: 'A client secret needs a client ID'});
       return {redirect, ...optional('scopes', fromLines(scopes), stored), ...(clientId ? {clientId} : {}),
         ...(clientId && (clientSecret.secretName || clientSecret.value) ? {clientSecret: {secret: name(clientSecret, 'CLIENT_SECRET')}} : {}), ...(redirectUri ? {redirectUri} : {})};
     },

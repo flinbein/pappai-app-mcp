@@ -2,7 +2,7 @@
 import { theme } from '@flinbein/pappai-tui/ui';
 import { toolFilter } from '../filter.mjs';
 import { needsSignIn } from './app.mjs';
-import { fromDraft, fromLines, toLines } from './model.mjs';
+import { fromDraft, fromLine, fromLines, toLine, toLines } from './model.mjs';
 
 const TRANSPORTS = [
   {name: 'HTTP', value: 'http', description: 'A server at an address'},
@@ -58,18 +58,18 @@ function connection(app, ui, page) {
     ui.input(server, {key: 'command', label: 'Command', value: d.command, placeholder: 'node', hint: 'It sees the files and the network of this APP and is trusted like the APP itself', onInput: v => { d.command = v; }});
     ui.textarea(server, {key: 'args', label: 'Arguments', value: d.args, hint: LINES, onInput: v => { d.args = v; }});
     ui.input(server, {key: 'cwd', label: 'Working directory', value: d.cwd, placeholder: '/workspace', hint: 'An absolute path; may stay empty', onInput: v => { d.cwd = v; }});
-    const env = ui.section(page, 'Environment', 'Values marked as secret are stored apart and never shown again.');
+    const env = ui.section(page, 'Environment', 'Values marked as secret are stored apart and never shown again. In the others, \\n is a line break.');
     rows(app, ui, env, {list: d.env, prefix: 'env', labels: ['Name', 'Value'], add: '+ Add variable', value: (line, row, i, label) => {
       const key = `env:${i}:value`;
       if (row.isSecret) secret(ui, line, row, {key, label, minWidth: 18, grow: 2});
-      else ui.input(line, {key, label, value: row.value, minWidth: 18, grow: 2, onInput: v => { row.value = v; }});
+      else ui.input(line, {key, label, value: toLine(row.value), minWidth: 18, grow: 2, onInput: v => { row.value = fromLine(v); }});
       const box = ui.box(line, {flexShrink: 0, paddingTop: i ? 1 : 2});
       // What was typed as a secret must not become readable.
       ui.checkbox(box, {key: `env:${i}:secret`, label: 'Secret', value: !!row.isSecret, onChange: on => { row.isSecret = on; if (!on) row.value = ''; app.shell.refresh(); }});
     }});
   }
   const about = ui.section(page, 'About');
-  ui.input(about, {key: 'description', label: 'Description', value: d.description, hint: 'What the server is for', onInput: v => { d.description = v; }});
+  ui.textarea(about, {key: 'description', label: 'Description', height: 2, value: d.description, hint: 'What the server is for', onInput: v => { d.description = v; }});
 }
 
 function signIn(app, ui, page) {
@@ -109,7 +109,7 @@ function signIn(app, ui, page) {
     if (await shell.ask('Sign out of the server? Agents lose this connection until you sign in again.', [{label: 'Sign out', value: true, kind: 'danger'}, {label: 'Cancel', value: null}]) === null) return;
     const result = await app.act('Signing out…', async () => { const r = await app.call('mcp.logout'); await app.readStatus(); return r; });
     if (!result) return;
-    shell.refresh('signIn');
+    shell.refresh(shell.page === 'auth' ? 'signIn' : undefined);
     shell.note(result.revoked ? 'Signed out.' : 'Signed out here. The server was not told: it may keep the sign-in on its side.', result.revoked ? 'ok' : 'warn');
   }});
   if (type === 'oauth') oauthClient(app, ui, page);
@@ -194,15 +194,17 @@ function state(app, ui, page) {
   ui.button(buttons, {key: 'test', label: 'Test', kind: 'primary', onPress: async () => {
     if (app.isDirty()) { shell.note('Save the changes first (Ctrl+S).', 'warn'); return; }
     await app.act('Connecting…', async () => {
-      const r = await app.call('mcp.test'), {name = 'The server', version = ''} = r.serverInfo ?? {};
+      const {stored} = app, r = await app.call('mcp.test');
+      if (app.stored !== stored) return;
+      const {name = 'The server', version = ''} = r.serverInfo ?? {};
       app.tested = r.ok ? {ok: true, text: clean(`${name} ${version} answered in ${r.ms} ms with ${r.tools} tools`)} : {ok: false, text: clean(r.error.message)};
       await app.readStatus();
       // The same error is not shown twice.
       if (!r.ok) app.status = {...app.status, lastError: undefined};
-      if (!page.isDestroyed) shell.refresh('test');
+      if (shell.page === 'status') shell.refresh();
     });
   }});
-  ui.button(buttons, {key: 'reread', label: 'Refresh', onPress: () => app.act('Reading…', async () => { await app.readStatus(); if (!page.isDestroyed) shell.refresh('reread'); })});
+  ui.button(buttons, {key: 'reread', label: 'Refresh', onPress: () => app.act('Reading…', async () => { await app.readStatus(); if (shell.page === 'status') shell.refresh(); })});
   const rule = ui.section(page, 'Give it to agents', 'Add this rule to the profile of the agents. The agent itself needs no rule.');
   ui.text(rule, JSON.stringify({node: app.id, methods: 'mcp.use'}).replace(/":"/g, '": "').replace(/","/g, '", "'), {wrapMode: 'char'});
 }

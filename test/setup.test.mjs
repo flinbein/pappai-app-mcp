@@ -204,9 +204,9 @@ test('200 tools scroll with the focus and answer quickly', async t => {
 });
 
 for (const [choice, keys, check] of [
-  ['Load theirs', ['enter'], w => { assert.equal(w.store.config.description, 'theirs'); assert.equal(w.shell.ui.ring.find(e => e.key === 'description').el.value, 'theirs'); }],
+  ['Load theirs', ['enter'], w => { assert.equal(w.store.config.description, 'theirs'); assert.equal(w.shell.ui.ring.find(e => e.key === 'description').el.plainText, 'theirs'); }],
   ['Overwrite', ['tab', 'enter'], w => { assert.equal(w.store.config.description, 'mine'); assert.equal(w.store.secret('T'), 'theirs-too'); }],
-  ['Esc', ['escape'], w => { assert.equal(w.store.config.description, 'theirs'); assert.equal(w.shell.ui.ring.find(e => e.key === 'description').el.value, 'mine'); }],
+  ['Esc', ['escape'], w => { assert.equal(w.store.config.description, 'theirs'); assert.equal(w.shell.ui.ring.find(e => e.key === 'description').el.plainText, 'mine'); }],
 ]) test(`somebody else changed the configuration: ${choice}`, async t => {
   const w = await world(t, {config: bearer, secrets: {T: SECRET}});
   await w.fill('description', 'mine');
@@ -248,4 +248,82 @@ test('an APP that restarts leaves the form as it is', async t => {
   away = false;
   await w.save();
   assert.equal(w.store.config.description, 'kept');
+});
+
+test('a long variable and one with a line break are edited whole', async t => {
+  const env = {LONG: 'v'.repeat(1500), LINES: 'one\ntwo', PATTERN: '\\n\\d'};
+  const w = await world(t, {config: {transport: 'stdio', command: 'x', env, description: 'a\nb'}});
+  for (const key of ['env:0:value', 'env:1:value', 'env:2:value', 'description']) { await w.focus(key); await w.key('end'); await w.type('!'); }
+  await w.save();
+  assert.deepEqual(w.store.config.env, {LONG: env.LONG + '!', LINES: 'one\ntwo!', PATTERN: '\\n\\d!'});
+  assert.match(w.store.config.description, /^a!?\nb!?$/);
+});
+
+test('Overwrite that fails leaves their version as the saved one, and tells of the secrets', async t => {
+  const w = await world(t, {config: bearer, secrets: {T: SECRET}});
+  await w.fill('url', 'http://bad.example');
+  await w.store.setConfig({config: {...bearer, description: 'theirs'}, secrets: {T: 'theirs-too'}});
+  await w.save(/changed elsewhere/);
+  await w.key('tab'); await w.key('enter');
+  await w.until(/expected an https URL/);
+  assert.match(await w.frame(), /● unsaved/);
+  await w.fill('url', url);
+  await w.save(/Saved\. The secrets keep the values set elsewhere: T\./);
+  await w.fill('description', 'x');
+  await w.store.setConfig({config: {...bearer, description: 'again'}});
+  await w.save(/changed elsewhere/); await w.key('tab'); await w.key('enter'); await w.until(/set elsewhere: T/);
+  await w.fill('url', 'http://bad.example');
+  await w.store.setConfig({config: {...bearer, description: 'last'}});
+  await w.save(/changed elsewhere/); await w.key('tab'); await w.key('enter'); await w.until(/expected an https URL/);
+  await w.click('Discard');
+  assert.match(await w.frame(), /last/);
+});
+
+test('a save is a save even if the state cannot be read after it', async t => {
+  let away = false;
+  const w = await world(t, {config: bearer, secrets: {T: SECRET}, wrap: real => async (name, input) => {
+    if (away) throw new Error('gone');
+    const r = await real(name, input);
+    if (name === 'mcp.config.set') away = true;
+    return r;
+  }});
+  await w.fill('description', 'x');
+  assert.match(await w.save(/Saved\./), /✓ saved/);
+  away = false;
+  await w.fill('description', 'y');
+  await w.save();
+  assert.equal(w.store.config.description, 'y');
+});
+
+test('a slow test shows its result on the page as it is then, and only for its configuration', async t => {
+  let release;
+  const w = await world(t, {config: bearer, secrets: {T: SECRET}, wrap: real => async (name, input) => (name === 'mcp.test' ? new Promise(r => { release = () => r({ok: true, serverInfo: {name: 'SRV', version: '1'}, ms: 5, tools: 3}); }) : real(name, input))});
+  await w.shell.go('status', 'test'); await w.key('enter');
+  await w.resize(90, 30); await w.shell.go('connection'); await w.shell.go('status');
+  release();
+  await w.until(/SRV 1 answered/);
+  await w.focus('test'); await w.key('enter');
+  await w.shell.go('connection'); await w.fill('url', 'https://other.example/mcp'); await w.save();
+  release();
+  await w.shell.go('status');
+  assert.doesNotMatch(await w.frame(), /SRV 1 answered/);
+});
+
+test('a slow sign-out does not take the focus from another page', async t => {
+  const s = await oauthServer(t); let release;
+  const w = await world(t, {config: {transport: 'http', url: s.url, auth: {type: 'oauth'}}, wrap: real => async (name, input) => { if (name === 'mcp.logout') await new Promise(r => { release = r; }); return real(name, input); }});
+  await w.methods['mcp.authorize.finish']({url: s.agree((await w.methods['mcp.authorize.start']()).url)});
+  await w.shell.go('status', 'reread'); await w.key('enter'); await w.until(/ready/);
+  await w.shell.go('auth', 'signOut'); await w.key('enter'); await w.key('enter');
+  await w.shell.go('connection', 'description'); await w.type('ab');
+  release();
+  await w.until(/Signed out/);
+  assert.equal(w.shell.ui.focused().key, 'description');
+});
+
+test('the tools stand before Discard and Save for the Tab key', async t => {
+  const s = await httpServer(t, 'legacy'), w = await world(t, {config: {transport: 'http', url: s.url}});
+  await w.shell.go('tools'); await w.until(/\[✓\] fail/);
+  await w.focus('mode'); await w.key('tab');
+  assert.match(w.shell.ui.focused().key, /^tool:/);
 });

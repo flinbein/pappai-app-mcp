@@ -2,6 +2,7 @@
 // its methods and never gets the value of a stored secret.
 import { isDeepStrictEqual } from 'node:util';
 import { openShell } from '@flinbein/pappai-tui/shell';
+import { secretNames } from '../config.mjs';
 import { fieldOf, fromDraft, toDraft } from './model.mjs';
 import { pages } from './pages.mjs';
 
@@ -14,10 +15,11 @@ import { pages } from './pages.mjs';
  * @param {() => void} options.onExit
  */
 export async function openSetup(renderer, {id, call, signIn, onExit}) {
-  // tools: {list?, error?, reading?} of the stored connection, null to read it again; tested: the last test of it.
-  const app = {id, call, signIn, draft: null, stored: null, status: null, saved: null, tools: null, tested: null};
+  // tools: {list?, error?, reading?} of the stored connection, null to read it again; tested: the last test of it;
+  // overwrites: the draft replaces a version that somebody else saved.
+  const app = {id, call, signIn, draft: null, stored: null, status: null, saved: null, tools: null, tested: null, overwrites: false};
   const snapshot = draft => JSON.stringify(fromDraft(draft));
-  app.reset = () => { app.draft = toDraft(app.stored.config, app.stored.secrets); app.saved = snapshot(app.draft); };
+  app.reset = () => { app.overwrites = false; app.draft = toDraft(app.stored.config, app.stored.secrets); app.saved = snapshot(app.draft); };
   app.load = async () => {
     [app.stored, app.status] = await Promise.all([call('mcp.config.get'), call('mcp.status')]);
     app.tested = null;
@@ -58,12 +60,19 @@ export async function openSetup(renderer, {id, call, signIn, onExit}) {
       return;
     }
     const {tools: _, description: __, ...before} = app.stored.config ?? {};
-    await app.load();
-    const {tools: ___, description: ____, ...after} = app.stored.config;
+    // What was saved is known here: reading the state may fail without making the save look failed.
+    app.stored = {config, version: result.version, secrets: secretNames(config).map(name => ({name, set: !result.missingSecrets.includes(name)}))};
+    app.tested = null;
+    const {overwrites} = app;
+    app.reset();
+    await app.readStatus().catch(() => {});
+    const {tools: ___, description: ____, ...after} = config;
     if (Object.keys(secrets).length || !isDeepStrictEqual(before, after)) app.tools = null;
     shell.refresh();
     const closed = uses ? ` ${uses} open connection${uses > 1 ? 's were' : ' was'} closed; agents reconnect.` : '';
+    const kept = overwrites ? app.stored.secrets.filter(s => s.set && !Object.hasOwn(secrets, s.name)).map(s => s.name) : [];
     if (result.missingSecrets.length) shell.note(`Saved.${closed} Secrets without a value: ${result.missingSecrets.join(', ')}`, 'warn');
+    else if (kept.length) shell.note(`Saved.${closed} The secrets keep the values set elsewhere: ${kept.join(', ')}. Check them.`, 'warn');
     else if (needsSignIn(app.status, app.stored.config)) shell.note(`Saved.${closed} Sign in on the page Sign-in.`, 'warn');
     else shell.note(`Saved.${closed}`);
   }
@@ -76,9 +85,13 @@ export async function openSetup(renderer, {id, call, signIn, onExit}) {
       shell.refresh();
       shell.note('Loaded the other version.');
     } else if (answer === 'overwrite') {
-      const {version, secrets} = await call('mcp.config.get');
-      app.stored.version = version;
-      app.draft.storedNames = secrets.map(s => s.name);
+      // Their version becomes the saved one: Discard shows it, and the draft stays a change to it.
+      app.stored = await call('mcp.config.get');
+      const theirs = toDraft(app.stored.config, app.stored.secrets), isSet = new Map(app.stored.secrets.map(s => [s.name, s.set]));
+      app.saved = snapshot(theirs);
+      Object.assign(app.draft, {origin: theirs.origin, storedNames: theirs.storedNames});
+      for (const s of [...app.draft.env, ...app.draft.headers, app.draft.token, app.draft.oauth.clientSecret]) if (s.secretName) s.set = isSet.get(s.secretName) ?? false;
+      app.overwrites = true;
       await save();
     } else shell.note('Not saved.', 'warn');
   }
