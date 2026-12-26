@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createMethods } from '../src/methods.mjs';
 import { OAuth, PASTE_URI } from '../src/oauth.mjs';
 import { Store } from '../src/store.mjs';
 import { Upstream } from '../src/upstream.mjs';
@@ -207,4 +208,17 @@ test('a token that lives less than a minute is not refreshed at every request', 
   w.clock.now += 15_000;
   await w.oauth.token();
   assert.equal(w.s.stats.refreshes, 1);
+});
+
+test('a server of 2026 that wants a new sign-in is told apart from a broken one', async t => {
+  const s = await oauthServer(t, {era: 'modern'});
+  const store = Store.fromStdin('', async () => {});
+  const {methods, oauth} = createMethods({store, runtime: {publish: async () => {}}});
+  await store.setConfig({config: {transport: 'http', url: s.url, auth: {type: 'oauth'}}});
+  await oauth.finish({url: s.agree((await oauth.start({redirectUri: PASTE_URI})).url)});
+  const {signal} = new AbortController();
+  assert.equal((await methods['mcp.test']({}, {signal})).ok, true);
+  await oauth.logout();
+  // The era is known now, so the refusal comes to the first request and not to the connection.
+  assert.equal((await methods['mcp.test']({}, {signal})).error.code, 'auth_missing');
 });

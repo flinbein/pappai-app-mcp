@@ -1,6 +1,7 @@
 // The methods of the APP that its persistent process serves.
 import { networkInterfaces } from 'node:os';
 import { MethodError } from '@flinbein/pappai-agent-kit/runtime';
+import { UnauthorizedError } from '@modelcontextprotocol/client';
 import { validateTools } from './config.mjs';
 import { toolFilter } from './filter.mjs';
 import { serve } from './gateway.mjs';
@@ -54,6 +55,7 @@ export function createMethods({store, runtime, online = hasNetwork}) {
       return result;
     } catch (e) {
       if (e instanceof MethodError) throw e;
+      if (e instanceof UnauthorizedError) throw upstream.fail(new MethodError('auth_missing', 'The server requires signing in'));
       throw upstream.fail(new MethodError('mcp_unavailable', upstream.redact(`The MCP server did not answer: ${e.message}`)));
     } finally { await upstream.close(client); }
   }
