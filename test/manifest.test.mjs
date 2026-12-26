@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { manifest } from '../src/manifest.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
@@ -21,6 +22,7 @@ test('the manifest names its files by absolute paths and every feature has a han
   assert.deepEqual(Object.entries(m.features).filter(([, f]) => f.readOnly).map(([n]) => n), ['mcp.status', 'mcp.tools', 'mcp.config.get']);
 });
 
-test('every source file parses', () => {
-  for (const f of readdirSync(new URL('../src', import.meta.url))) execFileSync(process.execPath, ['--check', `${root}/src/${f}`]);
+test('every source file parses', async () => {
+  const files = readdirSync(new URL('../src', import.meta.url), {recursive: true}).filter(f => f.endsWith('.mjs'));
+  await Promise.all(files.map(f => promisify(execFile)(process.execPath, ['--check', `${root}/src/${f}`])));
 });

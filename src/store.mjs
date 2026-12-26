@@ -1,11 +1,12 @@
 // The only owner of the configuration and the tokens. Both are secrets of the APP: the process gets them on stdin at
 // its start, keeps them in memory and writes every change back before it uses it.
+import { isDeepStrictEqual } from 'node:util';
 import { MethodError } from '@flinbein/pappai-agent-kit/runtime';
 import { secretNames, validateConfig } from './config.mjs';
 
 const LIMIT = 65_536;
 const RETIRED = 200;
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const same = isDeepStrictEqual;
 
 function parse(text, what) {
   if (!text) return null;

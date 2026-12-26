@@ -60,8 +60,10 @@ export function createMethods({store, runtime, online = hasNetwork}) {
     } finally { await upstream.close(client); }
   }
 
+  // Every tool of the server, with whether the configuration allows it.
   async function listTools(client, signal) {
-    return (await upstream.listTools(client, {signal})).filter(t => toolFilter(store.config.tools)(t.name));
+    const allows = toolFilter(store.config.tools);
+    return (await upstream.listTools(client, {signal})).map(t => ({...t, allowed: allows(t.name)}));
   }
 
   async function redirectUri({redirect, redirectUri: preset}) {
@@ -98,8 +100,8 @@ export function createMethods({store, runtime, online = hasNetwork}) {
         ...(upstream.lastError ? {lastError: upstream.lastError} : {}), uses: uses.size, ...(advice ? {hint: advice} : {})};
     },
 
-    'mcp.tools': (_, {signal}) => withClient(signal, async client => ({tools: (await listTools(client, signal)).map(({name, title, description, annotations}) =>
-      ({name, ...(title ? {title} : {}), ...(description ? {description} : {}), ...(annotations ? {annotations} : {})}))})),
+    'mcp.tools': ({all = false}, {signal}) => withClient(signal, async client => ({tools: (await listTools(client, signal)).filter(t => all || t.allowed)
+      .map(({name, title, description, annotations, allowed}) => ({name, ...(title ? {title} : {}), ...(description ? {description} : {}), ...(annotations ? {annotations} : {}), ...(all ? {allowed} : {})}))})),
 
     'mcp.test': async (_, {signal}) => {
       const since = performance.now();
@@ -107,7 +109,7 @@ export function createMethods({store, runtime, online = hasNetwork}) {
       try {
         return await withClient(signal, async client => {
           const {name, version} = client.getServerVersion() ?? {};
-          return {ok: true, serverInfo: {name, version}, protocol: client.getProtocolEra(), tools: (await listTools(client, signal)).length, ms: ms()};
+          return {ok: true, serverInfo: {name, version}, protocol: client.getProtocolEra(), tools: (await listTools(client, signal)).filter(t => t.allowed).length, ms: ms()};
         });
       } catch (e) {
         if (!(e instanceof MethodError)) throw e;

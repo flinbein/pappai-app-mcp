@@ -63,6 +63,14 @@ test('a changed url or auth forgets the tokens, a changed filter does not', asyn
   assert.deepEqual(changes, [1, 2, 3]);
 });
 
+test('the same auth with its fields in another order keeps the tokens', async () => {
+  const w = world();
+  await w.store.setConfig({config: {...oauth, auth: {type: 'oauth', clientId: 'c', scopes: ['s']}}});
+  await w.store.setOauth({tokens: {access_token: 'at'}});
+  await w.store.setConfig({config: {...oauth, auth: {scopes: ['s'], clientId: 'c', type: 'oauth'}}});
+  assert.equal(w.store.oauth?.tokens.access_token, 'at');
+});
+
 test('no secret leaves the app', async () => {
   const w = world();
   const value = 'pa ss/w+rd=1';

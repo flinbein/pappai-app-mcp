@@ -56,6 +56,8 @@ test('test, tools and status follow the server', async t => {
   assert.deepEqual({ok: r.ok, tools: r.tools, protocol: r.protocol, name: r.serverInfo.name}, {ok: true, tools: 2, protocol: 'modern', name: 'upstream'});
   assert.ok(r.ms >= 0);
   assert.deepEqual((await w.run('mcp.tools')).tools, [{name: 'get_echo', description: 'The get_echo tool'}, {name: 'get_secret', description: 'The get_secret tool'}]);
+  const all = (await w.run('mcp.tools', {all: true})).tools;
+  assert.deepEqual(all.filter(x => /^(get_echo|fail)$/.test(x.name)), [{name: 'get_echo', description: 'The get_echo tool', allowed: true}, {name: 'fail', description: 'The fail tool', allowed: false}]);
   s.http.closeAllConnections(); s.http.close();
   await settle();
   const bad = await w.run('mcp.test');

@@ -47,7 +47,7 @@ The panel shows the same method as a form. `secrets` holds the values and the co
 | `oauth` | http | `redirect` (`paste` or `app`), `scopes`, `clientId`, `clientSecret: {"secret": "NAME"}`, `redirectUri` |
 | `command` | stdio | `login: {command, args}` |
 
-`tools: {allow, deny}` limits the tools for everyone; `*` stands for any characters and `deny` wins. Under such rules only the names that the server lists can be called (see `mcp.tools`), so another spelling of a denied tool does not pass.
+`tools: {allow, deny}` limits the tools for everyone; `*` stands for any characters and `deny` wins. Under such rules only the names that the server lists can be called (see `mcp.tools`; with `{"all": true}` it also lists the hidden ones), so another spelling of a denied tool does not pass.
 
 ### Signing in
 
