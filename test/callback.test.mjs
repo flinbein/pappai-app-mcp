@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import test from 'node:test';
+import { MethodError } from '@flinbein/pappai-agent-kit/runtime';
+import { callback } from '../src/callback.mjs';
+
+test('the callback finishes the sign-in and repeats nothing from the request', async t => {
+  const got = [];
+  let error = null;
+  const http = createServer(callback(async ({url}) => { got.push(url); if (error) throw error; return {auth: 'ok'}; }));
+  await new Promise(r => http.listen(0, '127.0.0.1', r));
+  t.after(() => { http.closeAllConnections(); http.close(); });
+  const base = `http://127.0.0.1:${http.address().port}`;
+  const get = async (path, init) => { const r = await fetch(base + path, init); return {status: r.status, headers: r.headers, body: await r.text()}; };
+  const ok = await get('/oauth/callback?code=c0de&state=st4te');
+  assert.equal(ok.status, 200);
+  assert.match(ok.body, /signed in/i);
+  assert.equal(new URL(got[0]).searchParams.get('code'), 'c0de');
+  assert.equal(ok.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(ok.headers.get('cache-control'), 'no-store');
+  assert.equal(ok.headers.get('content-security-policy'), "default-src 'none'");
+  error = new MethodError('authorization_denied', 'The server refused: <script>evil</script>');
+  const denied = await get('/oauth/callback?error=%3Cscript%3Eevil%3C/script%3E&state=st4te');
+  assert.equal(denied.status, 400);
+  for (const r of [ok, denied]) for (const s of ['c0de', 'st4te', 'evil']) assert.ok(!r.body.includes(s));
+  assert.equal((await get('/oauth/callback', {method: 'POST'})).status, 404);
+  assert.equal((await get('/')).status, 404);
+  assert.equal((await get('/oauth/callback/x')).status, 404);
+  assert.equal(got.length, 2);
+});
