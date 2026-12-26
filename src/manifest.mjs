@@ -23,7 +23,7 @@ const DOC = `This APP holds one MCP connection: its configuration, its sign-in a
 ## Permissions
 
 - A profile that gives an agent this connection needs \`{"node": "THIS_APP", "methods": "mcp.use"}\`. The agent itself needs no permission: the profile lends it the right to call \`mcp.use\`.
-- To hold the agent to a set of tools, the rule fixes the input: \`{"node": "THIS_APP", "methods": "mcp.use", "input": {"properties": {"tools": {"const": {"allow": ["search_*"]}}}, "required": ["tools"]}}\`.
+- To hold the agent to a set of tools, the rule fixes the input: \`{"node": "THIS_APP", "methods": {"mcp.use": {"properties": {"tools": {"const": {"allow": ["search_*"]}}}, "required": ["tools"]}}}\`.
 - Whoever may call the profile gets this connection through it.
 - \`mcp.config.set\`, \`mcp.authorize\`, \`mcp.authorize.start\`, \`mcp.authorize.finish\` and \`mcp.logout\` are for the owner of the connection.
 

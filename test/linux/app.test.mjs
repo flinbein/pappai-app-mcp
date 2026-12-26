@@ -1,0 +1,122 @@
+// Runs inside the controller's test image (see run.sh): the packages as installed, in the real sandbox.
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { cpSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test, { before } from 'node:test';
+import { listenAdminSocket } from '../src/admin-socket.ts';
+import { appWorld, method } from './apps-helpers.ts';
+// @ts-ignore: the test servers come with the package
+import { httpServer } from '/opt/pkgs/servers/mcp.mjs';
+
+const PKGS = '/workspace/pkgs';
+before(() => cpSync('/opt/pkgs', PKGS, {recursive: true}));
+const FILTER = {allow: ['get_*'], deny: ['get_secret']};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function world(t, permissions = []) {
+  const w = appWorld();
+  t.after(() => w.stopAll());
+  // Where the CLI looks for it, that of the setup program included.
+  const socket = '/run/pappai-admin/rpc.sock';
+  mkdirSync('/run/pappai-admin', {recursive: true});
+  const server = await listenAdminSocket(socket, w.ctx);
+  t.after(() => server.close());
+  const code = {code: {origin: '~', key: 'workspace', path: '/pkgs', access: 'R'}};
+  const files = {open: [], keys: code};
+  const mcp = w.ctx.tree.create('~', 'app', {name: 'mcp', permissions, files}).id;
+  t.after(() => { try { w.ctx.apps.stop(mcp); } catch { /* stopped */ } });
+  // The way a user installs it.
+  const setup = await new Promise(resolve => execFile('pappai', ['setup', mcp, '--', 'node', `${PKGS}/node_modules/@flinbein/pappai-app-mcp/bin/setup.mjs`],
+    (e, stdout, stderr) => resolve({code: e ? e.code : 0, stdout, stderr})));
+  assert.deepEqual([setup.code, JSON.parse(setup.stdout.trim().split('\n').at(-1) || 'null')], [0, {configured: true}], setup.stderr);
+  assert.equal((await w.owner.call(mcp, '$.lifecycle.start')).error, undefined);
+  const main = await w.app({handlers: {drive: {run: {command: '/usr/local/bin/node', args: [`${PKGS}/servers/driver.mjs`, {$json: {$: 'input'}}], stdout: 'json'}, timeoutMs: 50_000}}, features: {'d.run': method('drive')}},
+    {permissions: [{network: true}], files});
+  const use = {node: mcp, methods: {'mcp.use': {properties: {tools: {const: FILTER}}, required: ['tools']}}};
+  const user = w.ctx.tree.create('~', 'user', {name: 'profile', account: 'a', permissions: [{node: main, lease: true}, use]}).id;
+  const made = await w.owner.call(`${user}/+`, '$.new.lease', {name: 'session', to: [main], rpc: [use]});
+  assert.ok(made.result, JSON.stringify(made));
+  const lease = made.result.id;
+  const drive = async input => { const r = await w.owner.req('call', {node: main, method: 'd.run', input: {lease, node: mcp, tools: FILTER, ...input}}, 55_000); assert.ok(r?.result, JSON.stringify(r)); return r.result; };
+  const own = async (name, input = {}) => { const r = await w.owner.call(mcp, name, input); assert.ok(!r.error, JSON.stringify(r.error)); return r.result; };
+  return {...w, mcp, main, user, lease, drive, own};
+}
+const stdio = {transport: 'stdio', command: '/usr/local/bin/node', args: [`${PKGS}/servers/stdio.mjs`], env: {TOKEN: {secret: 'T'}}};
+
+test('install, configure and use through a lease', async t => {
+  const w = await world(t);
+  assert.equal((await w.own('mcp.status')).configured, false);
+  assert.deepEqual(await w.own('mcp.config.set', {config: stdio, secrets: {T: 'linux-s3cret'}}), {version: 1, missingSecrets: []});
+  const tested = await w.own('mcp.test');
+  assert.equal(tested.ok, true, JSON.stringify(tested));
+  const {log, exitCode, stderr} = await w.drive({calls: [['tools/list'], ['tools/call', {name: 'get_echo', arguments: {text: 'привет'}}], ['tools/call', {name: 'get_secret'}]]});
+  assert.equal(log[0].result?.instructions, 'Be nice.', JSON.stringify([log, stderr]));
+  assert.deepEqual(log[1].result.tools.map(x => x.name), ['get_echo']);
+  assert.equal(log[2].result.content[0].text, 'привет');
+  assert.equal(log[3].error.code, -32602);
+  assert.equal(exitCode, 0, stderr);
+  await sleep(200);
+  assert.equal((await w.own('mcp.status')).uses, 0);
+  // The value stays inside the APP.
+  const id = w.mcp;
+  const help = await w.owner.req('help', {node: id, features: true, schema: true, doc: true});
+  const manifest = await w.owner.call(id, '$.app.manifest.get');
+  const ps = readdirSync('/proc').filter(d => /^\d+$/.test(d)).map(d => { try { return readFileSync(`/proc/${d}/cmdline`, 'utf8'); } catch { return ''; } }).join('\n');
+  assert.ok(ps.includes('main.mjs'));
+  for (const s of [JSON.stringify([help, manifest, await w.own('mcp.config.get'), await w.own('mcp.status'), log]), ps]) assert.ok(!s.includes('linux-s3cret'));
+  // And survives a restart of the APP.
+  await w.owner.call(id, '$.lifecycle.stop');
+  await w.owner.call(id, '$.lifecycle.start');
+  assert.deepEqual((await w.own('mcp.config.get')).secrets, [{name: 'T', set: true}]);
+});
+
+test('the lease reaches mcp.use with its filter and nothing else', async t => {
+  const w = await world(t);
+  await w.own('mcp.config.set', {config: {...stdio, env: {}}});
+  for (const tools of [{allow: ['*']}, undefined]) {
+    const r = await w.drive({tools});
+    assert.equal(r.exitCode, 1, JSON.stringify(r));
+    assert.match(r.stderr, /pappai\.permission_denied/);
+  }
+  const H = w.open(w.main);
+  // The holder reads whose lease it is: checkLease of the kit relies on it.
+  assert.equal((await H.call(w.lease, '$.node.get')).result.parentId, w.user);
+  assert.deepEqual((await H.call(w.lease, '$.lease.get')).result.to, [w.main]);
+  assert.equal((await H.call(w.mcp, 'mcp.status')).error.code, 'pappai.permission_denied');
+  assert.ok((await H.req('as', {node: w.lease})).result);
+  for (const [name, input] of [['mcp.config.get'], ['mcp.config.set', {config: {}}], ['mcp.authorize.start'], ['$.secrets.list'], ['$.app.manifest.get'], ['mcp.use', {}]])
+    assert.equal((await H.call(w.mcp, name, input)).error?.code, 'pappai.permission_denied', name);
+});
+
+test('a restart of the APP in the middle of a session', async t => {
+  const w = await world(t);
+  await w.own('mcp.config.set', {config: {...stdio, env: {}}});
+  const running = w.drive({repeatMs: 6000});
+  await sleep(2500);
+  await w.owner.call(w.mcp, '$.lifecycle.stop');
+  await w.owner.call(w.mcp, '$.lifecycle.start');
+  const {log, stderr} = await running;
+  const kinds = log.slice(1).map(m => (m.error ? 'e' : 'r')).join('');
+  assert.match(kinds, /^r+e?r+$/, `${kinds}\n${stderr}`);
+  assert.match(stderr, /connection closed/);
+});
+
+test('the callback page is served on the socket of the APP', async t => {
+  const w = await world(t);
+  const path = await w.ctx.apps.httpSocket(w.mcp);
+  const { request } = await import('node:http');
+  for (let i = 0; i < 50 && !readdirSync(join(path, '..')).includes('http.sock'); i++) await sleep(50);
+  const status = p => new Promise((resolve, reject) => request({socketPath: path, path: p}, r => { r.resume(); resolve(r.statusCode); }).on('error', reject).end());
+  assert.equal(await status('/'), 404);
+  assert.equal(await status('/oauth/callback?code=1&state=2'), 400);
+});
+
+test('the way through the bridge costs little', async t => {
+  const s = await httpServer(t, 'legacy');
+  const w = await world(t, [{network: true}]);
+  await w.own('mcp.config.set', {config: {transport: 'http', url: s.url}});
+  const {direct, bridge} = await w.drive({bench: 200, url: s.url});
+  console.log(`tools/call, median of 200: direct ${direct.toFixed(2)} ms, through the bridge ${bridge.toFixed(2)} ms`);
+  assert.ok(bridge - direct < 5, `${bridge} - ${direct}`);
+});
