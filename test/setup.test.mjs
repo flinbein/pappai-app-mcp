@@ -137,3 +137,115 @@ test('the address for redirect: app says what it needs, and a client secret can 
   await w.save();
   assert.deepEqual(w.store.config.auth, {type: 'oauth', redirect: 'app', clientId: 'id'});
 });
+
+const allowed = async w => (await w.methods['mcp.tools']({}, {signal: new AbortController().signal})).tools.map(t => t.name);
+
+test('tools are switched off and on with checkboxes', async t => {
+  const s = await httpServer(t, 'legacy'), w = await world(t, {config: {transport: 'http', url: s.url}});
+  await w.shell.go('tools');
+  await w.until(/\[✓\] get_secret/);
+  assert.match(await w.frame(), /Tools of the server/);
+  await w.click('] get_secret');
+  await w.save();
+  assert.deepEqual(w.store.config.tools, {deny: ['get_secret']});
+  assert.match(await w.until(/\[ \] get_secret/), /\[✓\] get_echo/);
+  await w.click('] get_secret');
+  await w.save();
+  assert.deepEqual(w.store.config.tools, {deny: []});
+  await w.focus('mode'); await w.key('enter'); await w.key('home'); await w.key('down'); await w.key('enter');
+  assert.match(await w.frame(), /No tools are allowed/);
+  await w.focus('allow'); await w.type('get_*');
+  let f = await w.frame();
+  assert.match(f, /\[✓\] get_echo/); assert.match(f, /\[ \] fail/); assert.doesNotMatch(f, /No tools are allowed/);
+  await w.focus('tool:fail'); await w.key('space');
+  await w.focus('tool:get_echo'); await w.key('space');
+  f = await w.frame();
+  assert.match(f, /get_echo.* matches a pattern/);
+  assert.match(f, /\[✓\] get_echo/);
+  await w.save();
+  assert.deepEqual(w.store.config.tools, {allow: ['get_*', 'fail']});
+  assert.deepEqual((await allowed(w)).sort(), ['fail', 'get_echo', 'get_secret']);
+});
+
+test('a configuration with both lists is edited as two lists', async t => {
+  const s = await httpServer(t, 'legacy'), w = await world(t, {config: {transport: 'http', url: s.url, tools: {allow: ['get_*'], deny: ['get_secret']}}});
+  await w.shell.go('tools');
+  await w.until(/tools are allowed/);
+  await w.focus('tool:get_secret');
+  assert.match(await w.frame(), /\[✓\] get_echo[^]*\[ \] get_secret/);
+  await w.focus('deny'); await w.key('end'); await w.key('enter'); await w.type('x');
+  await w.save();
+  assert.deepEqual(w.store.config.tools, {allow: ['get_*'], deny: ['get_secret', 'x']});
+});
+
+test('the rules can be edited while the server is away', async t => {
+  const w = await world(t, {config: {transport: 'http', url: 'http://127.0.0.1:9/mcp'}});
+  await w.shell.go('tools');
+  await w.until(/The list could not be read/);
+  await w.focus('mode'); await w.key('enter'); await w.key('end'); await w.key('enter');
+  await w.focus('deny'); await w.type('delete_*');
+  await w.save();
+  assert.deepEqual(w.store.config.tools, {deny: ['delete_*']});
+});
+
+test('200 tools scroll with the focus and answer quickly', async t => {
+  const tools = Array.from({length: 200}, (_, i) => ({name: `tool_${i}`, description: `Does\nthe \x1b[31mthing ${i}`, allowed: true}));
+  const w = await world(t, {config: {transport: 'http', url}, wrap: real => async (name, input) => (name === 'mcp.tools' ? {tools} : real(name, input))});
+  await w.shell.go('tools');
+  await w.until(/tool_3 /);
+  await w.focus('tool:tool_150');
+  assert.match(await w.frame(), /\[✓\] tool_150 +Does the .*thing 150/);
+  const since = performance.now();
+  await w.key('space');
+  assert.match(await w.frame(), /\[ \] tool_150/);
+  assert.ok(performance.now() - since < 1000);
+  await w.focus('mode');
+  assert.match(await w.frame(), /199 of 200/);
+});
+
+for (const [choice, keys, check] of [
+  ['Load theirs', ['enter'], w => { assert.equal(w.store.config.description, 'theirs'); assert.equal(w.shell.ui.ring.find(e => e.key === 'description').el.value, 'theirs'); }],
+  ['Overwrite', ['tab', 'enter'], w => { assert.equal(w.store.config.description, 'mine'); assert.equal(w.store.secret('T'), 'theirs-too'); }],
+  ['Esc', ['escape'], w => { assert.equal(w.store.config.description, 'theirs'); assert.equal(w.shell.ui.ring.find(e => e.key === 'description').el.value, 'mine'); }],
+]) test(`somebody else changed the configuration: ${choice}`, async t => {
+  const w = await world(t, {config: bearer, secrets: {T: SECRET}});
+  await w.fill('description', 'mine');
+  await w.store.setConfig({config: {...bearer, description: 'theirs'}, secrets: {T: 'theirs-too'}});
+  await w.save(/The configuration was changed elsewhere/);
+  assert.equal(w.store.config.description, 'theirs');
+  for (const k of keys) await w.key(k);
+  await w.until({'Load theirs': /Loaded the other version/, Overwrite: /Saved\./, Esc: /Not saved/}[choice]);
+  check(w);
+  assert.match(await w.frame(), choice === 'Esc' ? /● unsaved/ : /✓ saved/);
+});
+
+test('saving says how many connections it closed', async t => {
+  const w = await world(t, {config: bearer, secrets: {T: SECRET}, wrap: real => async (name, input) => ({...await real(name, input), ...(name === 'mcp.status' ? {uses: 2} : {})})});
+  await w.fill('description', 'x');
+  await w.save(/Saved\. 2 open connections were closed; agents reconnect\./);
+});
+
+test('the status page tests what is saved', async t => {
+  const s = await httpServer(t, 'legacy'), w = await world(t, {config: {transport: 'http', url: s.url}});
+  await w.shell.go('status');
+  assert.match(await w.frame(), /"methods": "mcp\.use"/);
+  await w.focus('test'); await w.key('enter');
+  await w.until(/upstream 1\.2\.3.*7 tools/);
+  s.http.closeAllConnections(); s.http.close();
+  await w.focus('test'); await w.key('enter');
+  await w.until(/Cannot connect to the MCP server/);
+  await w.shell.go('connection'); await w.fill('description', 'x');
+  await w.shell.go('status'); await w.focus('test'); await w.key('enter');
+  await w.until(/Save the changes first/);
+});
+
+test('an APP that restarts leaves the form as it is', async t => {
+  let away = false;
+  const w = await world(t, {config: bearer, secrets: {T: SECRET}, wrap: real => async (...a) => { if (away) throw Object.assign(new Error('The APP is restarting'), {code: 'pappai.handler_unavailable'}); return real(...a); }});
+  away = true;
+  await w.fill('description', 'kept');
+  assert.match(await w.save(/The APP is restarting/), /kept/);
+  away = false;
+  await w.save();
+  assert.equal(w.store.config.description, 'kept');
+});

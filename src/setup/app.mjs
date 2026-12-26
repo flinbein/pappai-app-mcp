@@ -1,5 +1,6 @@
 // The setup application of one connection: what is stored, what is typed, and saving. It talks to the APP only through
 // its methods and never gets the value of a stored secret.
+import { isDeepStrictEqual } from 'node:util';
 import { openShell } from '@flinbein/pappai-tui/shell';
 import { fieldOf, fromDraft, toDraft } from './model.mjs';
 import { pages } from './pages.mjs';
@@ -13,10 +14,15 @@ import { pages } from './pages.mjs';
  * @param {() => void} options.onExit
  */
 export async function openSetup(renderer, {id, call, signIn, onExit}) {
-  const app = {id, call, signIn, draft: null, stored: null, status: null, saved: null};
+  // tools: {list?, error?, reading?} of the stored connection, null to read it again; tested: the last test of it.
+  const app = {id, call, signIn, draft: null, stored: null, status: null, saved: null, tools: null, tested: null};
   const snapshot = draft => JSON.stringify(fromDraft(draft));
   app.reset = () => { app.draft = toDraft(app.stored.config, app.stored.secrets); app.saved = snapshot(app.draft); };
-  app.load = async () => { [app.stored, app.status] = await Promise.all([call('mcp.config.get'), call('mcp.status')]); app.reset(); };
+  app.load = async () => {
+    [app.stored, app.status] = await Promise.all([call('mcp.config.get'), call('mcp.status')]);
+    app.tested = null;
+    app.reset();
+  };
   app.readStatus = async () => { app.status = await call('mcp.status'); };
   app.isDirty = () => snapshot(app.draft) !== app.saved;
   await app.load();
@@ -51,7 +57,10 @@ export async function openSetup(renderer, {id, call, signIn, onExit}) {
       show(fieldOf(path, app.draft), e.message.startsWith(`${path}: `) ? e.message.slice(path.length + 2) : e.message);
       return;
     }
+    const {tools: _, description: __, ...before} = app.stored.config ?? {};
     await app.load();
+    const {tools: ___, description: ____, ...after} = app.stored.config;
+    if (Object.keys(secrets).length || !isDeepStrictEqual(before, after)) app.tools = null;
     shell.refresh();
     const closed = uses ? ` ${uses} open connection${uses > 1 ? 's were' : ' was'} closed; agents reconnect.` : '';
     if (result.missingSecrets.length) shell.note(`Saved.${closed} Secrets without a value: ${result.missingSecrets.join(', ')}`, 'warn');
@@ -62,6 +71,7 @@ export async function openSetup(renderer, {id, call, signIn, onExit}) {
   async function conflict() {
     const answer = await shell.ask('The configuration was changed elsewhere.', [{label: 'Load theirs', value: 'load'}, {label: 'Overwrite', value: 'overwrite', kind: 'danger'}]);
     if (answer === 'load') {
+      app.tools = null;
       await app.load();
       shell.refresh();
       shell.note('Loaded the other version.');

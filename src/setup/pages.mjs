@@ -1,5 +1,8 @@
 // The pages of the setup application. A page reads the draft and writes to it; the shell builds it again when it must.
+import { theme } from '@flinbein/pappai-tui/ui';
+import { toolFilter } from '../filter.mjs';
 import { needsSignIn } from './app.mjs';
+import { fromDraft, fromLines, toLines } from './model.mjs';
 
 const TRANSPORTS = [
   {name: 'HTTP', value: 'http', description: 'A server at an address'},
@@ -13,12 +16,19 @@ const REDIRECTS = [
   {name: 'Paste the address', value: 'paste', description: 'You copy it from the browser'},
   {name: 'Return to this APP', value: 'app', description: 'Nothing to copy'},
 ];
+const MODES = [{name: 'All tools', value: 'all'}, {name: 'Only the listed', value: 'allow'}, {name: 'All except the listed', value: 'deny'}];
+// Only a configuration that already has both lists shows this one.
+const BOTH = {name: 'Two lists: allowed, then denied', value: 'both'};
 const LINES = 'One per line. \\n is a line break inside, "" an empty one.';
+// Names and texts of a server are not trusted to be one clean line.
+const clean = text => text.replace(/[\0-\x1f\x7f-\x9f]+/g, ' ');
 const when = iso => new Date(iso).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
 export const pages = app => [
   {id: 'connection', title: 'Connection', hint: 'Where the server is', render: (ui, page) => connection(app, ui, page)},
   {id: 'auth', title: 'Sign-in', hint: 'How the APP signs in', render: (ui, page) => signIn(app, ui, page), badge: () => (needsSignIn(app.status, app.stored.config) ? 'warn' : null)},
+  {id: 'tools', title: 'Tools', hint: 'What agents may use', render: (ui, page) => tools(app, ui, page)},
+  {id: 'status', title: 'Status', hint: 'How it works now', render: (ui, page) => state(app, ui, page), badge: () => (app.status.lastError ? 'err' : null)},
 ];
 
 // Rows of a name and a value; `extra` adds the controls between the value and the button that removes the row.
@@ -88,6 +98,7 @@ function signIn(app, ui, page) {
     if (app.isDirty()) { shell.note('Save the changes first (Ctrl+S).', 'warn'); return; }
     await app.act('', async () => {
       const code = await app.signIn();
+      app.tools = null;
       await app.readStatus();
       shell.refresh();
       const done = code === 0 && !needsSignIn(app.status, app.stored.config);
@@ -112,4 +123,86 @@ function oauthClient(app, ui, page) {
   if (d.clientSecret.secretName) ui.button(more, {key: 'clientSecret:remove', label: 'Remove the stored secret', kind: 'danger', marginBottom: 1, onPress: () => { d.clientSecret = {value: ''}; shell.refresh('clientSecret'); }});
   ui.input(more, {key: 'redirectUri', label: 'Redirect address', value: d.redirectUri, hint: 'Must lead to /oauth/callback of this APP', onInput: v => { d.redirectUri = v.trim(); }});
   ui.textarea(more, {key: 'scopes', label: 'Scopes', value: d.scopes, height: 3, hint: 'One per line; empty asks for what the server suggests', onInput: v => { d.scopes = v; }});
+}
+
+function tools(app, ui, page) {
+  const d = app.draft.tools, {shell} = app;
+  const rules = ui.section(page, 'Rules', 'They hold for every agent. A profile can narrow them further.');
+  ui.dropdown(rules, {key: 'mode', label: 'Allowed', value: d.mode, options: d.mode === 'both' ? [...MODES, BOTH] : MODES, onChange: v => { d.mode = v; shell.refresh('mode'); }});
+  const uses = {allow: ['allow', 'both'].includes(d.mode), deny: ['deny', 'both'].includes(d.mode)};
+  const hint = 'One name per line; * stands for any characters';
+  let boxes = [], count, nothing;
+  const paint = () => {
+    const allows = toolFilter(fromDraft(app.draft).config.tools);
+    for (const {name, box} of boxes) box.set(allows(name));
+    if (nothing) nothing.visible = !fromLines(d.allow).length;
+    if (count) count.content = `${boxes.filter(b => allows(b.name)).length} of ${boxes.length} tools are allowed`;
+  };
+  if (uses.allow) ui.textarea(rules, {key: 'allow', label: 'Allowed tools', value: d.allow, hint, onInput: v => { d.allow = v; paint(); }});
+  if (uses.allow) nothing = ui.callout(rules, 'warn', 'No tools are allowed while this list is empty.');
+  if (uses.deny) ui.textarea(rules, {key: 'deny', label: 'Denied tools', value: d.deny, hint, onInput: v => { d.deny = v; paint(); }});
+
+  function toggle(name, on) {
+    const before = {...d};
+    const change = (list, fn) => { d[list] = toLines(fn(fromLines(d[list]))); };
+    const add = list => change(list, l => [...l, name]), remove = list => change(list, l => l.filter(n => n !== name));
+    const allows = () => toolFilter(fromDraft(app.draft).config.tools)(name);
+    if (d.mode === 'all') { d.mode = 'deny'; d.deny = ''; }
+    const denies = d.mode !== 'allow';
+    if (on) { if (denies) remove('deny'); if (!allows() && d.mode !== 'deny') add('allow'); } else { if (d.mode !== 'deny') remove('allow'); if (allows() && denies) add('deny'); }
+    if (allows() !== on) { Object.assign(d, before); shell.note(`${name} matches a pattern: change the pattern in the list above.`, 'warn'); }
+    shell.refresh();
+  }
+
+  const listed = ui.box(ui.section(page, 'Tools of the server'), {flexDirection: 'column'});
+  const fill = () => {
+    ui.clear(listed);
+    boxes = []; count = undefined;
+    paint();
+    const {list, error} = app.tools ?? {};
+    if (!app.stored.config) ui.text(listed, 'Save the connection to see its tools.', {fg: theme.dim});
+    else if (error) {
+      ui.callout(listed, 'err', `The list could not be read: ${clean(error)}`);
+      ui.button(listed, {key: 'reload', label: 'Try again', onPress: () => { app.tools = null; shell.refresh('mode'); }});
+    } else if (!list) ui.text(listed, 'Reading the list…', {fg: theme.dim});
+    else {
+      count = ui.text(listed, '', {fg: theme.dim, marginBottom: 1});
+      boxes = list.map(t => ({name: t.name, box: ui.checkbox(listed, {key: `tool:${t.name}`, label: clean(`${t.name}  ${t.description ?? t.title ?? ''}`).slice(0, 160), value: true, onChange: on => toggle(t.name, on)})}));
+      paint();
+    }
+  };
+  fill();
+  if (!app.stored.config || app.tools?.list || app.tools?.error) return;
+  app.tools ??= {};
+  const mine = app.tools;
+  mine.reading ??= app.call('mcp.tools', {all: true}).then(r => { mine.list = r.tools; }, e => { mine.error = e.message; });
+  mine.reading.then(() => { if (!listed.isDestroyed && app.tools === mine) fill(); });
+}
+
+function state(app, ui, page) {
+  const s = app.status, {shell} = app, config = app.stored.config;
+  if (s.hint) ui.callout(page, 'warn', s.hint);
+  if (s.lastError) ui.callout(page, 'err', clean(s.lastError.message));
+  if (app.tested) ui.callout(page, app.tested.ok ? 'ok' : 'err', app.tested.text);
+  const now = ui.section(page, 'Connection');
+  const line = (label, value) => { const r = ui.box(now, {flexDirection: 'row', flexShrink: 0}); ui.text(r, label, {fg: theme.dim, width: 18}); ui.text(r, value, {flexShrink: 1, wrapMode: 'word'}); };
+  line('Server', config ? clean(config.url ?? config.command) : 'not configured');
+  line('Sign-in', {ok: 'ready', missing: 'missing', expired: 'expired', error: 'the last connection failed'}[s.auth] ?? s.auth);
+  if (s.account) line('Account', clean(s.account));
+  line('Open connections', String(s.uses));
+  const buttons = ui.row(page, {marginBottom: 1});
+  ui.button(buttons, {key: 'test', label: 'Test', kind: 'primary', onPress: async () => {
+    if (app.isDirty()) { shell.note('Save the changes first (Ctrl+S).', 'warn'); return; }
+    await app.act('Connecting…', async () => {
+      const r = await app.call('mcp.test'), {name = 'The server', version = ''} = r.serverInfo ?? {};
+      app.tested = r.ok ? {ok: true, text: clean(`${name} ${version} answered in ${r.ms} ms with ${r.tools} tools`)} : {ok: false, text: clean(r.error.message)};
+      await app.readStatus();
+      // The same error is not shown twice.
+      if (!r.ok) app.status = {...app.status, lastError: undefined};
+      if (!page.isDestroyed) shell.refresh('test');
+    });
+  }});
+  ui.button(buttons, {key: 'reread', label: 'Refresh', onPress: () => app.act('Reading…', async () => { await app.readStatus(); if (!page.isDestroyed) shell.refresh('reread'); })});
+  const rule = ui.section(page, 'Give it to agents', 'Add this rule to the profile of the agents. The agent itself needs no rule.');
+  ui.text(rule, JSON.stringify({node: app.id, methods: 'mcp.use'}).replace(/":"/g, '": "').replace(/","/g, '", "'), {wrapMode: 'char'});
 }
