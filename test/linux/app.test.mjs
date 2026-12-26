@@ -1,6 +1,6 @@
 // Runs inside the controller's test image (see run.sh): the packages as installed, in the real sandbox.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { cpSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { before } from 'node:test';
@@ -119,4 +119,19 @@ test('the way through the bridge costs little', async t => {
   const {direct, bridge} = await w.drive({bench: 200, url: s.url});
   console.log(`tools/call, median of 200: direct ${direct.toFixed(2)} ms, through the bridge ${bridge.toFixed(2)} ms`);
   assert.ok(bridge - direct < 5, `${bridge} - ${direct}`);
+});
+
+test('signing in with a login program on a real terminal, with a line longer than 4096 characters', async t => {
+  const w = await world(t);
+  const login = "process.stdin.once('data', d => { console.log('LENGTH ' + String(d).trim().length + ' ' + process.env.TOKEN + ' ' + (process.env.MCP_APP_CONFIG ?? 'clean')); process.exit(0); }); console.log('READY');";
+  await w.own('mcp.config.set', {config: {...stdio, auth: {type: 'command', login: {command: '/usr/local/bin/node', args: ['-e', login]}}}, secrets: {T: 'pty-value'}});
+  const {code, out} = await new Promise(resolve => {
+    const c = spawn('python3', ['-c', `import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(['sh', '-c', 'stty rows 24 cols 80; exec pappai call ${w.mcp} mcp.authorize --tty'])))`], {stdio: ['pipe', 'pipe', 'inherit']});
+    let seen = '', sent = false;
+    c.stdout.on('data', d => { seen += d; if (!sent && seen.includes('READY')) { sent = true; c.stdin.write('x'.repeat(6000) + '\r'); } });
+    c.on('close', code => resolve({code, out: seen}));
+  });
+  assert.match(out, /LENGTH 6000 pty-value clean/, out.slice(-500));
+  assert.match(out, /Signed in\./);
+  assert.equal(code, 0);
 });
