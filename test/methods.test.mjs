@@ -24,7 +24,7 @@ const use = (w, input = {}) => {
 
 test('an APP that is not configured says so', async () => {
   const w = await world();
-  assert.deepEqual(await w.run('mcp.status'), {configured: false, auth: 'missing', uses: 0, hint: 'Set the connection with mcp.config.set'});
+  assert.deepEqual(await w.run('mcp.status'), {configured: false, auth: 'missing', uses: 0, hint: 'Set the connection up with mcp.setup in a terminal, or with mcp.config.set'});
   assert.deepEqual(await w.run('mcp.config.get'), {config: null, version: 0, secrets: []});
   const t = await w.run('mcp.test');
   assert.equal(t.ok, false);

@@ -30,7 +30,7 @@ export function createMethods({store, runtime, online = hasNetwork}) {
   }
 
   function hint(state) {
-    if (!store.config) return 'Set the connection with mcp.config.set';
+    if (!store.config) return 'Set the connection up with mcp.setup in a terminal, or with mcp.config.set';
     if (store.missingSecrets.length) return `Secrets that are not set: ${store.missingSecrets.join(', ')}`;
     if (store.config.transport === 'http' && !online()) return 'The APP needs the network permission';
     if (state === 'missing' || state === 'expired') return 'Sign in with mcp.authorize, or with mcp.authorize.start and mcp.authorize.finish';
