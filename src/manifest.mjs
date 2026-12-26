@@ -25,9 +25,11 @@ const DOC = `This APP holds one MCP connection: its configuration, its sign-in a
 - A profile that gives an agent this connection needs \`{"node": "THIS_APP", "methods": "mcp.use"}\`. The agent itself needs no permission: the profile lends it the right to call \`mcp.use\`.
 - To hold the agent to a set of tools, the rule fixes the input: \`{"node": "THIS_APP", "methods": {"mcp.use": {"properties": {"tools": {"const": {"allow": ["search_*"]}}}, "required": ["tools"]}}}\`.
 - Whoever may call the profile gets this connection through it.
-- \`mcp.config.set\`, \`mcp.authorize\`, \`mcp.authorize.start\`, \`mcp.authorize.finish\` and \`mcp.logout\` are for the owner of the connection.
+- \`mcp.setup\`, \`mcp.config.set\`, \`mcp.authorize\`, \`mcp.authorize.start\`, \`mcp.authorize.finish\` and \`mcp.logout\` are for the owner of the connection.
 
 ## Configuration
+
+The owner sets the connection up with \`mcp.setup\`, a form in a terminal, or with the methods below.
 
 \`mcp.config.set({config, secrets?, baseVersion?})\` replaces the configuration. \`secrets\` is \`{NAME: "value"}\`, or \`null\` to delete one; the names it leaves out keep their values. Open connections close and agents reconnect.
 
@@ -55,6 +57,8 @@ export function manifest(root, node) {
     handlers: {
       main: {run: {...run('main.mjs'), stdin: {$json: {config: stored('config'), oauth: stored('oauth')}}}, persistent: true, autorun: true, http: true, concurrency: 256},
       terminal: {run: {...run('authorize.mjs'), env: {MCP_APP_CONFIG: stored('config')}}, timeoutMs: null},
+      // Gets no secret: it works through the methods of the APP.
+      setup: {run: {command: node, args: ['--experimental-ffi', '--no-warnings', `${root}/src/setup/main.mjs`]}, timeoutMs: null},
     },
     features: {
       mcp: {type: 'document', description: 'An MCP connection for agents: permissions, configuration and sign-in.', doc: DOC},
@@ -64,6 +68,7 @@ export function manifest(root, node) {
       'mcp.tools': method('List the tools that the configuration allows.', {readOnly: true,
         schema: {input: {type: 'object', additionalProperties: false, properties: {all: {type: 'boolean', description: 'Also list the tools that the configuration hides, with `allowed` for each.'}}}}}),
       'mcp.test': method('Connect to the server and count its tools.'),
+      'mcp.setup': method('Set up the connection in a terminal: server, sign-in, tools and a test.', {streams: {terminal: 'required'}, timeoutMs: null}, 'setup'),
       'mcp.authorize': method('Sign in from a terminal.', {streams: {terminal: 'required'}, timeoutMs: null}, 'terminal'),
       'mcp.authorize.start': method('Start signing in: returns the address to open in a browser.'),
       'mcp.authorize.finish': method('Finish signing in with the address the browser returned to.',

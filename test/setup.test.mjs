@@ -170,8 +170,8 @@ test('tools are switched off and on with checkboxes', async t => {
 test('a configuration with both lists is edited as two lists', async t => {
   const s = await httpServer(t, 'legacy'), w = await world(t, {config: {transport: 'http', url: s.url, tools: {allow: ['get_*'], deny: ['get_secret']}}});
   await w.shell.go('tools');
-  await w.until(/tools are allowed/);
-  await w.focus('tool:get_secret');
+  await w.until(/Tools of the server/);
+  for (let i = 0; i < 100 && !w.shell.ui.focusKey('tool:get_secret'); i++) await new Promise(r => setTimeout(r, 20));
   assert.match(await w.frame(), /\[✓\] get_echo[^]*\[ \] get_secret/);
   await w.focus('deny'); await w.key('end'); await w.key('enter'); await w.type('x');
   await w.save();

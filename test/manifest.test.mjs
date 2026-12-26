@@ -12,14 +12,24 @@ test('the manifest names its files by absolute paths and every feature has a han
   const m = manifest('/opt/mcp', '/usr/local/bin/node');
   for (const h of Object.values(m.handlers)) {
     assert.equal(h.run.command, '/usr/local/bin/node');
-    assert.match(h.run.args[0], /^\/opt\/mcp\/src\//);
-    assert.ok(existsSync(h.run.args[0].replace('/opt/mcp', root)), h.run.args[0]);
+    const file = h.run.args.find(a => !a.startsWith('--'));
+    assert.match(file, /^\/opt\/mcp\/src\//);
+    assert.ok(existsSync(file.replace('/opt/mcp', root)), file);
   }
   for (const [name, f] of Object.entries(m.features)) if (f.type === 'method') assert.ok(m.handlers[f.handler], name);
   assert.deepEqual(m.features['mcp.use'].streams, {stdin: 'required', stdout: 'required'});
   assert.equal(m.features['mcp.use'].timeoutMs, null);
   assert.equal(m.features['mcp.config.set'].schema.input.properties.secrets.writeOnly, true);
   assert.deepEqual(Object.entries(m.features).filter(([, f]) => f.readOnly).map(([n]) => n), ['mcp.status', 'mcp.tools', 'mcp.config.get']);
+});
+
+test('the setup form gets no secret from the controller', () => {
+  const m = manifest('/opt/mcp', '/usr/local/bin/node'), {handler, streams, timeoutMs} = m.features['mcp.setup'];
+  assert.deepEqual({streams, timeoutMs}, {streams: {terminal: 'required'}, timeoutMs: null});
+  assert.ok(m.handlers[handler].run.args.includes('--experimental-ffi'));
+  assert.ok(!JSON.stringify(m.handlers[handler]).includes('secret.'));
+  // The other terminal method does need them: it runs the login program with the environment of the server.
+  assert.ok(JSON.stringify(m.handlers[m.features['mcp.authorize'].handler]).includes('secret.'));
 });
 
 test('every source file parses', async () => {

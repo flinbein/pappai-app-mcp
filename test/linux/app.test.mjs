@@ -135,3 +135,69 @@ test('signing in with a login program on a real terminal, with a line longer tha
   assert.match(out, /Signed in\./);
   assert.equal(code, 0);
 });
+
+test('mcp.setup on a real terminal: configure, test, sign in and leave', async t => {
+  const w = await world(t), SECRET = 'setup-s3cret';
+  const { default: xterm } = await import('/opt/pkgs/node_modules/@xterm/headless/lib-headless/xterm-headless.js');
+  const term = new xterm.Terminal({rows: 40, cols: 110, allowProposedApi: true});
+  const since = performance.now(), c = spawn('python3', [`${PKGS}/servers/terminal.py`, '40', '110', 'pappai', 'call', w.mcp, 'mcp.setup', '--tty'], {stdio: ['pipe', 'pipe', 'inherit']});
+  let raw = '', code;
+  c.stdout.on('data', d => { raw += d.toString('latin1'); term.write(d); });
+  c.on('close', x => { code = x; });
+  term.onData(d => c.stdin.write(d));
+  term.onBinary(d => c.stdin.write(Buffer.from(d, 'latin1')));
+  t.after(() => c.kill());
+  const lines = () => Array.from({length: term.rows}, (_, i) => term.buffer.active.getLine(term.buffer.active.viewportY + i)?.translateToString(true) ?? '');
+  const until = async (what, ms = 8000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) if (what instanceof RegExp ? what.test(lines().join('\n')) : what()) return; assert.fail(`${what} did not come:\n${lines().join('\n')}\n${code}`); };
+  // A mouse click the way a terminal reports it.
+  const click = async (text, dx = 1, dy = 0) => {
+    await until(new RegExp(text.replace(/[^\w ]/g, '\\$&')));
+    const y = lines().findIndex(l => l.includes(text)), x = lines()[y].indexOf(text);
+    for (const end of ['M', 'm']) c.stdin.write(`\x1b[<0;${x + dx + 1};${y + dy + 1}${end}`);
+    await sleep(150);
+  };
+  const keys = async text => { c.stdin.write(text); await sleep(150); };
+
+  await until(/Where the server is/);
+  const first = performance.now() - since;
+  console.log(`first frame of mcp.setup after ${Math.round(first)} ms`);
+  assert.ok(first < 3000);
+  assert.equal(term.buffer.active.type, 'alternate');
+  await click('HTTP'); await click('Program (stdio)');
+  await click('Command', 5, 2); await keys('/usr/local/bin/node');
+  await click('Arguments', 5, 2); await keys(`${PKGS}/servers/stdio.mjs`);
+  await keys('\t'); await keys('\t'); await keys('\r');
+  await keys('TOKEN'); await keys('\t'); await keys('\t'); await keys(' '); await keys('\x1b[Z');
+  await keys(`\x1b[200~${SECRET}\n\x1b[201~`);
+  await until(/•{12}/);
+  await keys('\x13');
+  await until(/Saved\./);
+  assert.deepEqual(await w.own('mcp.config.get'), {config: {transport: 'stdio', command: '/usr/local/bin/node', args: [`${PKGS}/servers/stdio.mjs`], env: {TOKEN: {secret: 'TOKEN'}}, auth: {type: 'none'}}, version: 1, secrets: [{name: 'TOKEN', set: true}]});
+  await click('Status'); await click('Test');
+  await until(/upstream 1\.2\.3 answered in \d+ ms with 7 tools/);
+
+  // Signing in happens on the plain terminal, and the form comes back.
+  await click('Sign-in'); await click('No sign-in'); await click('Login program');
+  await click('Login command', 5, 2); await keys('/bin/sh');
+  await keys('\t'); await keys('-c\rprintf "Code? "; read x; echo "GOT $x"');
+  await keys('\x13'); await until(/Saved\./);
+  await click('Sign in', 2);
+  await until(/Code\?/);
+  assert.equal(term.buffer.active.type, 'normal');
+  await keys('abc\r');
+  await until(/GOT abc[^]*Signed in\.[^]*Press Enter/);
+  await keys('\r');
+  await until(/How the APP signs in[^]*Signed in\./);
+  assert.equal(term.buffer.active.type, 'alternate');
+  // Ctrl+C in the sign-in ends only the sign-in.
+  await click('Sign in', 2); await until(/Code\?/); await keys('\x03'); await until(/Press Enter/); await keys('\r');
+  await until(/The sign-in did not finish/);
+
+  await keys('\x03');
+  await until(() => code !== undefined);
+  assert.equal(code, 0);
+  assert.equal(term.buffer.active.type, 'normal');
+  assert.equal(term.modes.mouseTrackingMode, 'none');
+  assert.equal(term.modes.bracketedPasteMode, false);
+  assert.ok(!raw.includes(SECRET));
+});

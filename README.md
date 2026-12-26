@@ -4,7 +4,7 @@ A [pappai](https://github.com/flinbein/pappai) APP that holds one MCP connection
 
 ## Install
 
-The package needs Node 24.2 or later inside pappai. Install it once in a folder of the workspace, for example `/workspace/pkgs`:
+The package needs Node 26.4 or later inside pappai. Install it once in a folder of the workspace, for example `/workspace/pkgs`:
 
 ```sh
 npm install --prefix /workspace/pkgs @flinbein/pappai-app-mcp
@@ -19,7 +19,20 @@ pappai call APP '$.lifecycle.start'
 
 To update, install the new version, run `setup.mjs` again and restart the APP. The configuration and the sign-in stay: they are secrets of the APP. For the same reason a clone of the APP starts without them.
 
-## Configure
+## Set up in a terminal
+
+```sh
+pappai call APP mcp.setup --tty
+```
+
+The same form opens in the terminal of the panel. It sets the server, the sign-in, the variables and the allowed tools, signs in, and tests the connection. Tab and Shift+Tab move, Enter opens, Ctrl+S saves, Ctrl+C quits; the mouse works too.
+
+- Values of secrets are shown as dots while they are typed and never after they are saved: a stored one can only be replaced.
+- Saving closes the open connections, and agents reconnect. A changed address or sign-in method forgets the current sign-in.
+- **Sign in** leaves the form for the plain terminal, where the address can be selected and copied whole, and then comes back.
+- If somebody else changed the configuration in the meantime, the form asks which version to keep.
+
+## Configure without a terminal
 
 ```sh
 pappai call APP mcp.config.set @connection.json
@@ -88,4 +101,4 @@ pappai-mcp-bridge --node APP --lease LEASE --tools '{"allow": ["search_*"]}'
 
 ## Develop
 
-`npm test` runs the tests with local servers. `sh test/linux/run.sh PAPPAI_SOURCE` installs the packages in the controller's image and tests them in the real sandbox; it needs Docker.
+`npm test` runs the tests with local servers. `sh test/linux/run.sh PAPPAI_SOURCE` installs the packages in the controller's image and tests them in the real sandbox; it needs Docker, with `pappai-agent-kit` and `pappai-tui` next to this folder.
