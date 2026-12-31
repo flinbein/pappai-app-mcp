@@ -64,6 +64,7 @@ export function createMethods({store, runtime, online = hasNetwork, dir, server:
     try {
       const result = await fn(client);
       upstream.lastError = null;
+      server?.answered();
       return result;
     } catch (e) {
       if (e instanceof MethodError) throw e;

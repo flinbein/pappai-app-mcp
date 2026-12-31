@@ -1,13 +1,18 @@
 // Runs inside the controller's test image (see run.sh): the packages as installed, in the real sandbox.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { cpSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import test, { before } from 'node:test';
+import nodeTest, { before } from 'node:test';
 import { listenAdminSocket } from '../src/admin-socket.ts';
 import { appWorld, method } from './apps-helpers.ts';
 // @ts-ignore: the test servers come with the package
 import { httpServer } from '/opt/pkgs/servers/mcp.mjs';
+
+// run.sh gives every container its part of the tests.
+const [part, parts] = (process.env.SHARD ?? '1/1').split('/').map(Number);
+let index = 0;
+const test = (name, fn) => { if (index++ % parts === part - 1) nodeTest(name, fn); };
 
 const PKGS = '/workspace/pkgs';
 before(() => cpSync('/opt/pkgs', PKGS, {recursive: true}));
@@ -134,6 +139,90 @@ test('signing in with a login program on a real terminal, with a line longer tha
   assert.match(out, /LENGTH 6000 pty-value clean/, out.slice(-500));
   assert.match(out, /Signed in\./);
   assert.equal(code, 0);
+});
+
+// An agent: a process that works through a lease of its profile, with files and rules of that lease.
+async function agent(w, methods, {folder = '/workspace/shots'} = {}) {
+  mkdirSync('/workspace/shots', {recursive: true});
+  const shell = await w.app({handlers: {sh: {run: {command: '/bin/sh', args: ['-c', {$: 'input.script'}], stdout: 'text', env: {L: {$: 'input.lease'}, MCP: w.mcp}}, timeoutMs: 25_000}}, features: {'x.sh': method('sh')}});
+  const files = {open: [], keys: {shots: {origin: '~', key: 'workspace', path: '/shots', access: 'RW'}}};
+  const rules = [{node: w.mcp, methods}];
+  const user = w.ctx.tree.create('~', 'user', {name: 'agent', account: 'b', permissions: [{node: shell, lease: true}, ...rules], files}).id;
+  const made = await w.owner.call(`${user}/+`, '$.new.lease', {name: 'agent', to: [shell], rpc: rules, exec: true, files: true});
+  assert.ok(made.result, JSON.stringify(made));
+  return async script => {
+    const r = await w.owner.req('call', {node: shell, method: 'x.sh', input: {script: `${script} 2>&1; echo "[$?]"`, lease: made.result.id}}, 28_000);
+    assert.equal(typeof r?.result, 'string', JSON.stringify(r));
+    return r.result;
+  };
+}
+const extra = {...stdio, args: [`${PKGS}/servers/stdio.mjs`, 'extra'], env: {}};
+const untilShown = async (w, name) => { for (let i = 0; i < 200; i++) { const {result} = await w.owner.req('help', {node: w.mcp, features: true, schema: true, doc: true}); if (result?.[name]) return result; await sleep(50); } assert.fail(`no ${name}`); };
+const jsonOf = text => { const [, body, code] = /^([^]*)\[(\d+)\]\s*$/.exec(text); assert.equal(code, '0', text); return JSON.parse(body); };
+
+for (const transport of ['stdio', 'http']) test(`methods of the server through a lease: ${transport}`, async t => {
+  const w = await world(t, [{network: true}]);
+  const config = transport === 'stdio' ? extra : {transport: 'http', url: (await httpServer(t, 'modern', {extra: true})).url};
+  await w.own('mcp.config.set', {config: {...config, questions: {forms: true}}});
+  await untilShown(w, 'tools.picture');
+  const run = await agent(w, {'tools.picture': true, 'tools.ask': true, 'mcp.file.get': true, 'tools.get_echo': {properties: {arguments: {properties: {text: {const: 'ok'}}, required: ['text']}}, required: ['arguments']}});
+  const shot = jsonOf(await run(`pappai --as "$L" call "$MCP" tools.picture '{"out": "/workspace/shots/new"}' --write /workspace/shots`));
+  assert.match(shot.content[1].path, /^\/workspace\/shots\/new\/picture-/);
+  assert.equal(readFileSync(shot.content[1].path).toString('hex'), '89504e470d0a1a0a');
+  const {file} = jsonOf(await run('pappai --as "$L" call "$MCP" tools.picture')).content[1];
+  assert.match(await run(`pappai --as "$L" call "$MCP" mcp.file.get '{"file": "${file}"}' | od -An -tx1`), /89 50 4e 47 0d 0a 1a 0a/);
+  assert.equal(jsonOf(await run(`pappai --as "$L" call "$MCP" tools.picture '{"raw": true}'`)).content[1].data, 'iVBORw0KGgo=');
+  assert.match(await run(`pappai --as "$L" call "$MCP" tools.picture '{"out": "/workspace/shots"}'`), /permission_denied[^]*Lend the folder/);
+  assert.equal(jsonOf(await run(`pappai --as "$L" call "$MCP" tools.get_echo '{"arguments": {"text": "ok"}}'`)).content[0].text, 'ok');
+  for (const call of [`tools.get_echo '{"arguments": {"text": "no"}}'`, 'tools.count', 'mcp.status']) assert.match(await run(`pappai --as "$L" call "$MCP" ${call}`), /pappai\.permission_denied/, call);
+  const id = /q_[0-9a-f]+/.exec(await run('pappai --as "$L" call "$MCP" tools.ask'))?.[0];
+  assert.ok(id);
+  assert.equal(jsonOf(await run(`pappai --as "$L" call "$MCP" tools.ask '{"answer": {"id": "${id}", "action": "accept", "content": {"name": "Ann"}}}'`)).content[0].text, 'accept Ann');
+});
+
+test('expose changes what the APP offers, and a restart brings the same back', async t => {
+  const w = await world(t);
+  const names = async () => Object.keys((await w.owner.req('help', {node: w.mcp, features: true})).result);
+  const set = expose => w.own('mcp.config.set', {config: {...extra, expose}});
+  await set('methods');
+  await untilShown(w, 'tools.count');
+  assert.ok(!(await names()).includes('mcp.use'));
+  await set('use');
+  for (let i = 0; i < 100 && (await names()).includes('tools.count'); i++) await sleep(50);
+  const now = await names();
+  assert.ok(now.includes('mcp.use') && !now.includes('mcp.file.get') && !now.some(n => /^(tools|resources|prompts)/.test(n)), now.join());
+  await set('both');
+  await untilShown(w, 'tools.count');
+  await w.owner.call(w.mcp, '$.lifecycle.stop');
+  await w.owner.call(w.mcp, '$.lifecycle.start');
+  const shown = await untilShown(w, 'tools.count');
+  assert.ok(shown['mcp.use'] && shown['mcp.file.get']);
+});
+
+test('the process ends when nothing happens, and the next call starts another one', async t => {
+  // The same package with a minute of three seconds.
+  for (const [file, from, to] of [['idle.mjs', 'idleMs = 60_000, everyMs = 5000', 'idleMs = 3000, everyMs = 500'], ['config.mjs', 'idleMs: idleMinutes * 60_000', 'idleMs: idleMinutes * 1000']]) {
+    const path = `${PKGS}/node_modules/@flinbein/pappai-app-mcp/src/${file}`, was = readFileSync(path, 'utf8');
+    assert.ok(was.includes(from), file);
+    writeFileSync(path, was.replace(from, to));
+    t.after(() => writeFileSync(path, was));
+  }
+  const w = await world(t);
+  const processes = () => readdirSync('/proc').filter(d => /^\d+$/.test(d)).filter(d => { try { return /^\/usr\/local\/bin\/node\0[^\0]*pappai-app-mcp\/src\/main\.mjs/.test(readFileSync(`/proc/${d}/cmdline`, 'utf8')); } catch { return false; } });
+  await w.own('mcp.config.set', {config: {...extra, idleMinutes: 1, env: {TOKEN: {secret: 'T'}}}, secrets: {T: 'sleepy-s3cret'}});
+  await untilShown(w, 'tools.picture');
+  const {file} = (await w.own('tools.picture')).content[1];
+  assert.equal(processes().length, 1);
+  for (let i = 0; i < 150 && processes().length; i++) await sleep(100);
+  assert.equal(processes().length, 0);
+  assert.ok((await untilShown(w, 'tools.picture')).tools.version);
+  const run = await agent(w, {'mcp.file.get': true}), before = Date.now();
+  // The file belongs to the caller before, so it is not found for this one; the answer comes from the new process all the same.
+  assert.match(await run(`pappai --as "$L" call "$MCP" mcp.file.get '{"file": "${file}", "out": "/workspace/shots"}' --write /workspace/shots`), /not_found/);
+  console.log(`the first call after a sleep took ${Date.now() - before} ms`);
+  assert.equal(processes().length, 1);
+  assert.equal((await w.own('tools.count')).content[0].text, '1');
+  assert.deepEqual((await w.own('mcp.config.get')).secrets, [{name: 'T', set: true}]);
 });
 
 test('mcp.setup on a real terminal: configure, test, sign in and leave', async t => {

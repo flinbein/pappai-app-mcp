@@ -71,6 +71,7 @@ export class ServerMethods {
       return {mimeType, size: data.length};
     }
     const folder = await this.#folder(out, ctx.call);
+    await unused(ctx);
     try { return {mimeType, size: data.length, path: await folder.save(data, mimeType, 'file')}; } finally { folder.close(); }
   }
 
@@ -91,12 +92,15 @@ export class ServerMethods {
 
   close(error) { this.#connections.closeAll(error); }
 
+  /** The server has answered: a list that is missing or old is read now. */
+  answered() { if (!this.#server || this.#server.at + FRESH_MS <= this.#o.now()) void this.refresh(); }
+
   /** Asks the server what it offers; a failure leaves the list as it was and is seen in mcp.status. */
   refresh(client) {
     const {store, upstream, signedIn} = this.#o;
     if (!store.config || !methodOptions(store.config).methods || store.missingSecrets.length || !signedIn()) return Promise.resolve();
+    const {version} = store;
     return this.#refreshing ??= (async () => {
-      const version = store.version;
       const own = client ?? await upstream.connect();
       try {
         const server = {version, at: this.#o.now(), tools: await upstream.listTools(own), capabilities: own.getServerCapabilities() ?? {}, instructions: own.getInstructions()};
@@ -106,7 +110,11 @@ export class ServerMethods {
         this.#save(server);
         await this.publish();
       } finally { if (!client) await upstream.close(own); }
-    })().catch(e => { this.#o.log(`The list of the MCP server: ${upstream.redact(e.message)}`); }).finally(() => { this.#refreshing = null; });
+    })().catch(e => { this.#o.log(`The list of the MCP server: ${upstream.redact(e.message)}`); }).finally(() => {
+      this.#refreshing = null;
+      // The configuration changed in the meantime: this was the list of another one.
+      return version === store.version ? undefined : this.refresh();
+    });
   }
 
   /** Brings the features of the APP in line with the catalog. */
@@ -157,10 +165,10 @@ export class ServerMethods {
   // One method: a new request, or the answer to the question of an older one.
   async #ask(request, input, ctx, params, what) {
     const {call, signal} = ctx, {upstream, store} = this.#o, options = methodOptions(store.config);
-    const plain = params === undefined, owner = ownerOf(call), {answer, out, ...asked} = input;
+    const plain = params === undefined, owner = ownerOf(call), {answer, out, raw = false, ...asked} = input;
     const readOnly = request !== 'tools/call' || this.#catalog.features[call.method]?.readOnly === true;
     const about = {owner, method: call.method, input: asked};
-    const raw = !!call.streams?.stdout;
+    if (raw && !call.streams?.stdout) throw new MethodError('invalid_input', 'raw needs the stdout stream of the call', {path: '/raw'});
     const limit = AbortSignal.timeout(options.timeoutMs);
     const late = new MethodError('timeout', `The MCP server did not answer in ${options.timeoutMs / 60_000} minutes${maybe(readOnly)}`);
     const ended = new AbortController();
@@ -183,12 +191,13 @@ export class ServerMethods {
       }
       const shown = await present(result, async (data, mimeType) => {
         // The work of the tool is done: a folder that has become useless must not take its answer away.
-        if (folder) try { return {path: await folder.save(data, mimeType, what ?? request)}; } catch (e) { this.#o.log(`A file for the caller: ${e.code}`); }
+        if (folder) try { return {path: await folder.save(data, mimeType, what ?? request)}; } catch (e) { this.#o.log(`A file for the caller: ${e.code} ${e.message}`); }
         return {file: this.#files.put(owner, data, mimeType)};
       });
       if (result.isError) throw failed(result, shown);
       return shown;
     } finally {
+      if (!raw) await unused(ctx);
       signal.removeEventListener('abort', cancelled);
       limit.removeEventListener('abort', expired);
       folder?.close();
@@ -280,6 +289,9 @@ function failed(result, shown) {
   const text = (result.content ?? []).filter(b => b?.type === 'text').map(b => b.text).join('\n').trim();
   return new MethodError('tool_failed', text.length > 1000 ? `${text.slice(0, 1000).toWellFormed()}…` : text || 'The tool failed', shown);
 }
+
+// pappai call offers stdout whenever it is redirected, and pappai waits a while for a stream that is not opened.
+const unused = async ({call, stdout}) => { if (call.streams?.stdout) try { (await stdout()).end(); } catch { /* the caller is gone */ } };
 
 const deliver = (stream, data) => new Promise((resolve, reject) => {
   // The caller may close its end before it has read everything.

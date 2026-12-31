@@ -140,8 +140,12 @@ for (const era of ['modern', 'legacy']) {
 
   test(`${era}: stdout gets the answer as it is`, async t => {
     const s = await httpServer(t, era, {extra: true}), w = await world(t, http(s));
-    const {result, stdout} = await w.call('tools.picture', {}, {stream: true});
+    const {result, stdout} = await w.call('tools.picture', {raw: true}, {stream: true});
     assert.deepEqual(result, {});
+    // The CLI offers the stream to every call: nobody asked for base64 there.
+    const usual = await w.call('tools.picture', {}, {stream: true});
+    assert.deepEqual([usual.stdout, usual.result.content[1].size], ['', 8]);
+    assert.equal((await errorOf(w.call('tools.picture', {raw: true}))).code, 'invalid_input');
     assert.equal(JSON.parse(stdout).content[1].data, Buffer.from('89504e470d0a1a0a', 'hex').toString('base64'));
   });
 
@@ -267,4 +271,26 @@ test('names and versions of the catalog', () => {
   assert.notEqual(make([tool('x')]).version, make([tool('x', {description: 'd'})]).version);
   assert.notEqual(make([tool('x')]).version, make([tool('x')], {timeoutMinutes: 5}).version);
   assert.deepEqual(make([tool('x')], {expose: 'use'}).features, {});
+});
+
+test('a configuration that comes while the list is being read gets its own list', async t => {
+  const a = await httpServer(t, 'modern', {extra: true}), b = await httpServer(t, 'legacy');
+  const w = await world(t), real = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, init) => { if (String(url) === a.url) await settle(200); return real(url, init); });
+  await w.app.methods['mcp.config.set']({config: http(a)});
+  await settle(100);
+  await w.app.methods['mcp.config.set']({config: http(b)});
+  await until(() => w.shown['tools.get_echo'] && !w.shown['tools.count']);
+});
+
+test('a server that was down when it was configured shows its methods after a successful test', async t => {
+  const w = await world(t), s = await httpServer(t, 'modern', {extra: true});
+  let up = false;
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (...args) => (up ? real(...args) : Promise.reject(new TypeError('down'))));
+  await w.app.methods['mcp.config.set']({config: http(s)});
+  await until(() => w.logs.length);
+  up = true;
+  assert.equal((await w.call('mcp.test')).ok, true);
+  await until(() => w.shown['tools.count']);
 });
