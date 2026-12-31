@@ -88,7 +88,7 @@ function validateAuth(auth, transport) {
 export function validateConfig(value) {
   if (!isObject(value)) fail('', 'expected an object');
   if (value.transport !== 'http' && value.transport !== 'stdio') fail('/transport', 'expected http or stdio');
-  const common = ['description', 'transport', 'auth', 'tools'];
+  const common = ['description', 'transport', 'auth', 'tools', 'expose', 'timeoutMinutes', 'idleMinutes', 'connections', 'questions'];
   if (value.transport === 'http') {
     fields(value, '', [...common, 'url']);
     url(value.url, '/url');
@@ -107,7 +107,20 @@ export function validateConfig(value) {
   }
   if (value.description !== undefined && typeof value.description !== 'string') fail('/description', 'expected a string');
   if (value.tools !== undefined) validateTools(value.tools);
+  if (value.expose !== undefined && !['use', 'methods', 'both'].includes(value.expose)) fail('/expose', 'expected use, methods or both');
+  for (const [k, max] of [['timeoutMinutes', 1440], ['idleMinutes', 1440], ['connections', 256]])
+    if (value[k] !== undefined && !(Number.isInteger(value[k]) && value[k] >= 1 && value[k] <= max)) fail(`/${k}`, `expected a whole number from 1 to ${max}`);
+  if (value.questions !== undefined) {
+    fields(value.questions, '/questions', ['links', 'forms']);
+    for (const k of ['links', 'forms']) if (value.questions[k] !== undefined && typeof value.questions[k] !== 'boolean') fail(`/questions/${k}`, 'expected true or false');
+  }
   return {...value, auth: validateAuth(value.auth ?? {type: 'none'}, value.transport)};
+}
+
+/** How the methods of the server work, with the defaults: {use, methods, timeoutMs, idleMs, connections, questions: {links, forms}}. */
+export function methodOptions(config) {
+  const {transport, expose = 'both', timeoutMinutes = 30, idleMinutes = transport === 'stdio' ? 30 : 5, connections = 16, questions = {}} = config ?? {};
+  return {use: expose !== 'methods', methods: expose !== 'use', timeoutMs: timeoutMinutes * 60_000, idleMs: idleMinutes * 60_000, connections, questions: {links: true, forms: false, ...questions}};
 }
 
 /** The names of the secrets that a valid configuration uses, sorted. */

@@ -33,6 +33,7 @@ export function toDraft(config, secrets = []) {
     oauth: {redirect: a.redirect ?? 'paste', scopes: toLines(a.scopes ?? []), clientId: a.clientId ?? '', clientSecret: secret(a.clientSecret?.secret), redirectUri: a.redirectUri ?? ''},
     login: {command: a.login?.command ?? '', args: toLines(a.login?.args ?? [])},
     tools: toolsDraft(c.tools),
+    access: {expose: c.expose ?? 'both', timeoutMinutes: String(c.timeoutMinutes ?? ''), idleMinutes: String(c.idleMinutes ?? ''), connections: String(c.connections ?? ''), links: c.questions?.links ?? true, forms: c.questions?.forms ?? false},
   };
 }
 
@@ -90,6 +91,15 @@ export function fromDraft(draft) {
   const {mode, rules, selected} = draft.tools;
   if (mode === 'selected' && !selected) problems.push({page: 'tools', key: 'mode', message: 'The list of the server has not been read: there is nothing to choose from yet'});
   Object.assign(common, optional('tools', {all: {}, readOnly: {readOnly: true}, selected: {allow: selected ?? []}, custom: rules}[mode], origin));
+  const {access} = draft;
+  // What stands at its default is left out, unless it was stored so.
+  if (access.expose !== 'both' || origin?.expose) common.expose = access.expose;
+  for (const key of ['timeoutMinutes', 'idleMinutes', 'connections']) if (access[key].trim()) {
+    const number = Number(access[key]);
+    if (Number.isInteger(number) && number >= 1) common[key] = number; else problems.push({page: 'access', key, message: 'Enter a whole number, or nothing for the default'});
+  }
+  const questions = Object.fromEntries(Object.entries({links: true, forms: false}).filter(([k, standard]) => access[k] !== standard || origin?.questions?.[k] !== undefined).map(([k]) => [k, access[k]]));
+  if (Object.keys(questions).length || origin?.questions) common.questions = questions;
 
   const type = draft.auth[draft.transport], stored = origin?.auth?.type === type ? origin.auth : undefined;
   const auth = {
@@ -121,6 +131,8 @@ export function fieldOf(path, draft) {
     return i < 0 ? `${prefix}:add` : `${prefix}:${i}:name`;
   };
   if (top === 'env') return {page: 'connection', key: row(draft.env, 'env', '/env')};
+  if (['expose', 'timeoutMinutes', 'idleMinutes', 'connections'].includes(top)) return {page: 'access', key: top};
+  if (top === 'questions') return {page: 'access', key: second ?? 'links'};
   if (top === 'tools') return {page: 'tools', key: 'mode'};
   if (top === 'auth') {
     if (second === 'headers') return {page: 'auth', key: row(draft.headers, 'header', '/auth/headers')};

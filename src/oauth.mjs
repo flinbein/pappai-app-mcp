@@ -24,6 +24,9 @@ export class OAuth {
 
   #expiresAt(o = this.#store.oauth) { return o?.tokens?.expires_in ? o.obtainedAt + o.tokens.expires_in * 1000 : null; }
 
+  /** Whether a sign-in has begun and may still be finished: it lives in this process only. */
+  get pending() { return !!this.#pending && this.#now() < this.#pending.expires; }
+
   /** ok, missing (never signed in) or expired (only a new sign-in helps). */
   get state() {
     const o = this.#store.oauth;

@@ -453,3 +453,18 @@ test('the tools stand before Discard and Save for the Tab key', async t => {
   await w.key('tab');
   assert.match(w.shell.ui.focused().key, /^tool:/);
 });
+
+test('the access page: ways, questions with their warning, and limits', async t => {
+  const w = await world(t, {config: {transport: 'http', url}, size: {width: 110, height: 60}});
+  await w.shell.go('access');
+  assert.doesNotMatch(await w.frame(), /answer for you/);
+  await w.focus('forms'); await w.key(' ');
+  await w.until(/The agent can answer for you/);
+  await w.fill('timeoutMinutes', '5000');
+  await w.save(/from 1 to 1440/);
+  await w.fill('timeoutMinutes', '45');
+  await w.save();
+  assert.deepEqual(w.store.config, {transport: 'http', url, auth: {type: 'none'}, questions: {forms: true}, timeoutMinutes: 45});
+  await w.shell.go('status');
+  assert.match(await w.frame(), /"tools\.\*\*"/);
+});

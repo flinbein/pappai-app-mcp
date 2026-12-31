@@ -21,6 +21,11 @@ const TOOL_MODES = [
   {name: 'Only read-only tools', value: 'readOnly', hint: 'Those that the server marks so, also ones it adds later. They can still read private data.'},
   {name: 'Chosen by hand', value: 'selected', hint: 'A tool that the server adds later stays off'},
 ];
+const EXPOSE = [
+  {name: 'Methods and mcp.use', value: 'both', hint: 'Tools as methods of this APP, and the whole connection for agents that speak MCP themselves'},
+  {name: 'Only methods', value: 'methods', hint: 'Every tool is a method, such as tools.search; agents cannot open the connection itself'},
+  {name: 'Only mcp.use', value: 'use', hint: 'Agents get the whole connection; tools are not methods of this APP'},
+];
 // Only a configuration that has such rules shows this one.
 const CUSTOM = {name: 'Rules from the configuration', value: 'custom', hint: 'The form does not edit them; another choice replaces them'};
 const FEW = 10; // tools that need no search
@@ -36,6 +41,7 @@ export const pages = app => [
   {id: 'connection', title: 'Connection', hint: 'Where the server is', render: (ui, page) => connection(app, ui, page), badge: () => (networkProblem(app) ? 'warn' : null)},
   {id: 'auth', title: 'Sign-in', hint: 'How the APP signs in', render: (ui, page) => signIn(app, ui, page), badge: () => (needsSignIn(app.status, app.stored.config) ? 'warn' : null)},
   {id: 'tools', title: 'Tools', hint: 'What agents may use', render: (ui, page) => tools(app, ui, page)},
+  {id: 'access', title: 'Access', hint: 'How callers reach the server', render: (ui, page) => access(app, ui, page)},
   {id: 'status', title: 'Status', hint: 'How it works now', render: (ui, page) => state(app, ui, page), badge: () => (app.status.lastError ? 'err' : null)},
 ];
 
@@ -224,6 +230,22 @@ function tools(app, ui, page) {
   mine.reading.then(() => { if (!listed.isDestroyed && app.tools === mine) fill(); });
 }
 
+function access(app, ui, page) {
+  const d = app.draft.access, {shell} = app;
+  const ways = ui.section(page, 'Ways to the server');
+  ui.dropdown(ways, {key: 'expose', label: 'Offered', value: d.expose, options: EXPOSE, hint: EXPOSE.find(e => e.value === d.expose).hint, onChange: v => { d.expose = v; shell.refresh('expose'); }});
+  if (d.expose === 'use') return;
+  const asks = ui.section(page, 'Questions of the server', 'What the server may ask in the middle of a method. The caller gets the question and calls again with the answer.');
+  ui.checkbox(asks, {key: 'links', label: 'Open an address', detail: 'For example to sign in to something', value: d.links, onChange: on => { d.links = on; }});
+  ui.checkbox(asks, {key: 'forms', label: 'Fill in a form or confirm', value: d.forms, onChange: on => { d.forms = on; shell.refresh('forms'); }});
+  if (d.forms) ui.callout(asks, 'warn', 'The agent can answer for you: also when the server asks to confirm something dangerous.');
+  const limits = ui.section(page, 'Limits', 'Empty fields take the default.');
+  const number = (key, label, placeholder, hint) => ui.input(limits, {key, label, value: d[key], placeholder, hint, onInput: v => { d[key] = v.trim(); }});
+  number('timeoutMinutes', 'Longest call, minutes', '30', 'A tool that takes longer is cancelled');
+  number('idleMinutes', 'Keep an unused connection, minutes', app.draft.transport === 'stdio' ? '30' : '5', 'With it goes what the server remembers of the caller');
+  number('connections', 'Connections', '16', 'Most servers need one for every caller');
+}
+
 function state(app, ui, page) {
   const s = app.status, {shell} = app, config = app.stored.config;
   if (s.hint) ui.callout(page, 'warn', s.hint);
@@ -234,7 +256,7 @@ function state(app, ui, page) {
   line('Server', config ? clean(config.url ?? config.command) : 'not configured');
   line('Sign-in', {ok: 'ready', missing: 'missing', expired: 'expired', error: 'the last connection failed'}[s.auth] ?? s.auth);
   if (s.account) line('Account', clean(s.account));
-  line('Open connections', String(s.uses));
+  line('Open connections', String(s.uses + (s.connections ?? 0)));
   const buttons = ui.row(page, {marginBottom: 1});
   ui.button(buttons, {key: 'test', label: 'Test', kind: 'primary', onPress: async () => {
     if (app.isDirty()) { shell.note('Save the changes first (Ctrl+S).', 'warn'); return; }
@@ -251,5 +273,8 @@ function state(app, ui, page) {
   }});
   ui.button(buttons, {key: 'reread', label: 'Refresh', onPress: () => app.act('Reading…', async () => { await app.readStatus(); if (shell.page === 'status') shell.refresh(); })});
   const rule = ui.section(page, 'Give it to agents', 'Add this rule to the profile of the agents. The agent itself needs no rule.');
-  ui.text(rule, JSON.stringify({node: app.id, methods: 'mcp.use'}).replace(/":"/g, '": "').replace(/","/g, '", "'), {wrapMode: 'char'});
+  const {expose = 'both'} = config ?? {};
+  const show = methods => ui.text(rule, JSON.stringify({node: app.id, methods}).replaceAll('":', '": ').replaceAll('",', '", '), {wrapMode: 'char', marginBottom: 1});
+  if (expose !== 'use') show(['tools.**', 'resources.**', 'prompts.**', 'mcp.file.get']);
+  if (expose !== 'methods') show('mcp.use');
 }

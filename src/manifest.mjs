@@ -18,6 +18,12 @@ const config = {type: 'object', required: ['transport'], description: 'The conne
   auth: {type: 'object', required: ['type'], description: 'How to sign in; none by default. The document `mcp` describes the fields of every type.',
     properties: {type: {enum: ['none', 'bearer', 'headers', 'oauth', 'command']}}},
   tools,
+  expose: {enum: ['use', 'methods', 'both'], description: 'How callers reach the server: through mcp.use, through methods such as tools.NAME, or both (default).'},
+  timeoutMinutes: {type: 'integer', minimum: 1, maximum: 1440, description: 'How long a method waits for the server; 30 by default.'},
+  idleMinutes: {type: 'integer', minimum: 1, maximum: 1440, description: 'How long an unused connection of the methods stays open; 5 by default for http, 30 for stdio.'},
+  connections: {type: 'integer', minimum: 1, maximum: 256, description: 'How many connections the methods may open; 16 by default.'},
+  questions: {type: 'object', additionalProperties: false, description: 'What the server may ask during a call. The caller answers, so an agent can answer without asking its user.', properties: {
+    links: {type: 'boolean', description: 'To open an address; true by default.'}, forms: {type: 'boolean', description: 'To fill in a form or to confirm something; false by default.'}}},
 }};
 
 const DOC = `This APP holds one MCP connection: its configuration, its sign-in and its secrets. Agents use it through \`mcp.use\`.
@@ -66,6 +72,8 @@ export function manifest(root, node) {
       mcp: {type: 'document', description: 'An MCP connection for agents: permissions, configuration and sign-in.', doc: DOC},
       'mcp.use': method('Connect to the MCP server: JSON-RPC lines on stdin and stdout.', {streams: {stdin: 'required', stdout: 'required'}, timeoutMs: null,
         schema: {input: {type: 'object', additionalProperties: false, properties: {tools}}}}),
+      'mcp.file.get': method('Take a file that an answer of the server left behind, in `out` or from stdout.', {readOnly: true, streams: {stdout: 'optional'}, lease: 'The folder of `out`, to write.',
+        schema: {input: {type: 'object', additionalProperties: false, required: ['file'], properties: {file: {...string, description: 'The ID in the answer. A file waits for one hour, for the lease or the node that made the call.'}, out: {...string, pattern: '^/', description: 'A folder, as an absolute path. No file in it is replaced.'}}}}}),
       'mcp.status': method('Read the state of the connection and its sign-in.', {readOnly: true}),
       'mcp.tools': method('List the tools that the configuration allows.', {readOnly: true,
         schema: {input: {type: 'object', additionalProperties: false, properties: {all: {type: 'boolean', description: 'Also list the tools that the configuration hides, with `allowed` for each.'}}}}}),

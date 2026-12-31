@@ -2,24 +2,32 @@
 import { networkInterfaces } from 'node:os';
 import { MethodError } from '@flinbein/pappai-agent-kit/runtime';
 import { UnauthorizedError } from '@modelcontextprotocol/client';
-import { NO_NETWORK, validateTools } from './config.mjs';
+import { methodOptions, NO_NETWORK, validateTools } from './config.mjs';
 import { toolFilter } from './filter.mjs';
 import { serve } from './gateway.mjs';
+import { manifest } from './manifest.mjs';
 import { OAuth, PASTE_URI } from './oauth.mjs';
+import { ServerMethods } from './tools.mjs';
 import { Upstream } from './upstream.mjs';
 
 const hasNetwork = () => Object.values(networkInterfaces()).flat().some(i => i && !i.internal);
 
-/** online: whether the process has a network, for the hint of mcp.status. */
-export function createMethods({store, runtime, online = hasNetwork}) {
+/**
+ * online: whether the process has a network, for the hint of mcp.status
+ * dir: where the methods of the server keep files and the last list; without it there are no such methods
+ */
+export function createMethods({store, runtime, online = hasNetwork, dir, server: serverOptions}) {
   const changed = () => { runtime.publish('mcp.status.changed', {auth: auth()}).catch(() => {}); };
   const oauth = new OAuth(store, {onChange: changed});
   const upstream = new Upstream(store, {oauth});
   const uses = new Set();
+  const server = dir ? new ServerMethods({store, upstream, runtime, dir, fixed: manifest('', '').features, signedIn: () => store.config?.auth.type !== 'oauth' || oauth.state === 'ok', ...serverOptions}) : null;
 
   store.onConfigChange(() => {
     upstream.lastError = null;
-    for (const abort of uses) abort.abort(new MethodError('config_changed', 'The configuration changed; connect again'));
+    const error = new MethodError('config_changed', 'The configuration changed; connect again');
+    for (const abort of uses) abort.abort(error);
+    void server?.reset(error);
     changed();
   });
 
@@ -80,6 +88,7 @@ export function createMethods({store, runtime, online = hasNetwork}) {
 
   const methods = {
     'mcp.use': async ({tools}, {signal, stdin, stdout}) => {
+      if (store.config && !methodOptions(store.config).use) throw new MethodError('disabled', 'mcp.use is off in the configuration of this APP: call the methods tools.NAME');
       if (tools !== undefined) validateTools(tools);
       const abort = new AbortController();
       const cancel = () => abort.abort(new MethodError('cancelled', 'The call was cancelled'));
@@ -100,7 +109,7 @@ export function createMethods({store, runtime, online = hasNetwork}) {
     'mcp.status': async () => {
       const state = auth(), advice = hint(state);
       return {configured: !!store.config, ...(store.config ? {transport: store.config.transport} : {}), auth: state, ...(store.config?.auth.type === 'oauth' ? oauth.details : {}),
-        ...(upstream.lastError ? {lastError: upstream.lastError} : {}), uses: uses.size, ...(online() ? {} : {network: false}), ...(advice ? {hint: advice} : {})};
+        ...(upstream.lastError ? {lastError: upstream.lastError} : {}), uses: uses.size, ...(server?.connections ? {connections: server.connections} : {}), ...(online() ? {} : {network: false}), ...(advice ? {hint: advice} : {})};
     },
 
     'mcp.tools': ({all = false}, {signal}) => withClient(signal, async client => ({tools: (await listTools(client, signal)).filter(t => all || t.allowed)
@@ -132,9 +141,19 @@ export function createMethods({store, runtime, online = hasNetwork}) {
     'mcp.authorize.finish': async input => {
       const result = await oauth.finish(input);
       upstream.lastError = null;
+      void server?.refresh();
       return result;
     },
-    'mcp.logout': () => oauth.logout(),
+    'mcp.logout': async () => {
+      const result = await oauth.logout();
+      server?.close(new MethodError('auth_missing', 'The sign-in was forgotten'));
+      return result;
+    },
+    ...(server ? {'mcp.file.get': (input, ctx) => server.file(input, ctx)} : {}),
   };
-  return {methods: Object.fromEntries(Object.entries(methods).map(([k, fn]) => [k, clean(fn)])), oauth, upstream};
+  return {methods: Object.fromEntries(Object.entries(methods).map(([k, fn]) => [k, clean(fn)])), oauth, upstream, server,
+    /** A method that the server gave the APP. */
+    find: name => { const fn = server?.find(name); return fn && clean(fn); },
+    /** Whether something would be lost or cut off if the process ended now. */
+    get busy() { return uses.size > 0 || oauth.pending || !!server?.busy; }};
 }

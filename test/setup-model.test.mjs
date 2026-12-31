@@ -8,6 +8,9 @@ const configs = {
   'http, no sign-in': http,
   'every general field': {...http, description: 'What it is for', tools: {allow: ['get_*', 'a b'], deny: ['get_secret']}},
   'empty fields': {...stdio, description: '', args: [], env: {}, tools: {}},
+  'access in full': {...http, expose: 'methods', timeoutMinutes: 5, idleMinutes: 7, connections: 3, questions: {links: false, forms: true}},
+  'access with the defaults written out': {...stdio, expose: 'both', timeoutMinutes: 30, questions: {links: true}},
+  'no questions named': {...http, questions: {}},
   'nothing allowed': {...http, tools: {allow: []}},
   'only deny': {...http, tools: {deny: ['x']}},
   'only read-only': {...http, tools: {readOnly: true}},
@@ -106,4 +109,14 @@ test('a new value for a secret that two rows share is given to its row only', ()
   assert.deepEqual([fromDraft(d).config.auth.headers, fromDraft(d).secrets], [{A: {secret: 'A'}, B: {secret: 'K'}}, {A: 'va'}]);
   d.headers[1].value = 'vb';
   assert.deepEqual(fromDraft(d).secrets, {A: 'va', B: 'vb'});
+});
+
+test('a wrong number of the access page is named', () => {
+  const draft = toDraft(validateConfig(http));
+  Object.assign(draft.access, {timeoutMinutes: 'ten', idleMinutes: '0', connections: ' 4 ', forms: true});
+  const {config, problems} = fromDraft(draft);
+  assert.deepEqual(problems.map(p => [p.page, p.key]), [['access', 'timeoutMinutes'], ['access', 'idleMinutes']]);
+  assert.deepEqual([config.connections, config.questions, config.expose], [4, {forms: true}, undefined]);
+  assert.deepEqual(fieldOf('/questions/forms', draft), {page: 'access', key: 'forms'});
+  assert.deepEqual(fieldOf('/connections', draft), {page: 'access', key: 'connections'});
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { secretNames, validateConfig } from '../src/config.mjs';
+import { methodOptions, secretNames, validateConfig } from '../src/config.mjs';
 
 const http = {transport: 'http', url: 'https://mcp.example.com/mcp'};
 const stdio = {transport: 'stdio', command: '/usr/bin/server'};
@@ -19,6 +19,15 @@ test('every kind of auth is accepted and names its secrets', () => {
   assert.deepEqual(validateConfig(http).auth, {type: 'none'});
   assert.equal(validateConfig({...http, auth: {type: 'oauth'}}).auth.redirect, 'paste');
   for (const host of ['localhost:1', '127.0.0.1', '[::1]:8080']) assert.ok(validateConfig({...http, url: `http://${host}/mcp`}));
+});
+
+test('how the methods work: fields, defaults and errors', () => {
+  const http = {transport: 'http', url: 'https://x.example/mcp'};
+  assert.deepEqual(methodOptions(validateConfig(http)), {use: true, methods: true, timeoutMs: 1_800_000, idleMs: 300_000, connections: 16, questions: {links: true, forms: false}});
+  assert.equal(methodOptions({transport: 'stdio'}).idleMs, 1_800_000);
+  assert.deepEqual(methodOptions(validateConfig({...http, expose: 'methods', timeoutMinutes: 1, idleMinutes: 2, connections: 3, questions: {forms: true}})), {use: false, methods: true, timeoutMs: 60_000, idleMs: 120_000, connections: 3, questions: {links: true, forms: true}});
+  for (const [more, path] of [[{expose: 'all'}, '/expose'], [{timeoutMinutes: 0}, '/timeoutMinutes'], [{timeoutMinutes: 1441}, '/timeoutMinutes'], [{idleMinutes: 1.5}, '/idleMinutes'], [{connections: 257}, '/connections'], [{connections: '4'}, '/connections'],
+    [{questions: {forms: 'yes'}}, '/questions/forms'], [{questions: {other: true}}, '/questions/other']]) assert.throws(() => validateConfig({...http, ...more}), e => e.data.path === path, path);
 });
 
 test('a wrong field is named by its path', () => {

@@ -44,6 +44,9 @@ export class Store {
       tokens?.access_token, tokens?.refresh_token, tokens?.id_token].filter(v => typeof v === 'string' && v);
   }
 
+  /** Resolves when every change so far is stored. */
+  idle() { return this.#queue; }
+
   onConfigChange(listener) { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
 
   #retire() {

@@ -20,7 +20,7 @@ test('the manifest names its files by absolute paths and every feature has a han
   assert.deepEqual(m.features['mcp.use'].streams, {stdin: 'required', stdout: 'required'});
   assert.equal(m.features['mcp.use'].timeoutMs, null);
   assert.equal(m.features['mcp.config.set'].schema.input.properties.secrets.writeOnly, true);
-  assert.deepEqual(Object.entries(m.features).filter(([, f]) => f.readOnly).map(([n]) => n), ['mcp.status', 'mcp.tools', 'mcp.config.get']);
+  assert.deepEqual(Object.entries(m.features).filter(([, f]) => f.readOnly).map(([n]) => n), ['mcp.file.get', 'mcp.status', 'mcp.tools', 'mcp.config.get']);
 });
 
 test('the setup form gets no secret from the controller', () => {
