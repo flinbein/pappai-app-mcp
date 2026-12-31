@@ -13,7 +13,7 @@
   "publishConfig": {"access": "public"},
   "scripts": {"test": "node --experimental-ffi --no-warnings --test --test-timeout=30000 \"test/*.test.mjs\""},
   "dependencies": {
-    "@flinbein/pappai-agent-kit": "^0.1.0",
+    "@flinbein/pappai-agent-kit": "^0.1.14",
     "@flinbein/pappai-tui": "^0.1.0",
     "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/server": "2.6.0"
