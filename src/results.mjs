@@ -4,6 +4,8 @@ import { isDeepStrictEqual } from 'node:util';
 /** The largest result of a method, in bytes of JSON. An agent reads all of it. */
 export const LIMIT = 64 * 1024;
 const PREVIEW = 500;
+/** Said in an answer that is not whole: a reader must not take a preview for all of it. */
+export const SHORTENED = 'The answer was too long: parts of it are files, and a `preview` is only the start of its text. Read a `path` directly and a `file` with `mcp.file.get`.';
 // Shorter texts are not worth a file.
 const WORTH = 1024;
 
@@ -39,9 +41,9 @@ export async function present(result, save, limit = LIMIT) {
 
   let size = sizeOf(out);
   if (size <= limit) return out;
-  const short = structuredClone(out), long = parts(short).filter(p => p.bytes >= WORTH).sort((a, b) => b.bytes - a.bytes);
+  const short = {shortened: SHORTENED, ...structuredClone(out)}, long = parts(short).filter(p => p.bytes >= WORTH).sort((a, b) => b.bytes - a.bytes);
   // Many short blocks: nothing is gained by making files of the few long ones.
-  if (size - long.reduce((n, p) => n + p.bytes, 0) <= limit) {
+  if (sizeOf(short) - long.reduce((n, p) => n + p.bytes, 0) <= limit) {
     // The longest first: a few files are better than many.
     for (const {move} of long) {
       await move(save);
@@ -50,7 +52,7 @@ export async function present(result, save, limit = LIMIT) {
     }
   }
   const text = Buffer.from(JSON.stringify(out));
-  return {resultFile: {mimeType: 'application/json', size: text.length, ...await save(text, 'application/json')}};
+  return {shortened: SHORTENED, resultFile: {mimeType: 'application/json', size: text.length, ...await save(text, 'application/json')}};
 }
 
 // One after another, so that files are numbered as they stand in the answer.

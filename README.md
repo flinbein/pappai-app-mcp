@@ -103,6 +103,7 @@ pappai call APP tools.screenshot '{"arguments": {"page": 1}, "out": "/workspace/
 | `prompts.get` | `{name, arguments?, out?, raw?, answer?}` |
 | `mcp.file.get` | `{file, out?}` |
 
+- `help` of the APP with the features `tools.**` lists the tools; ask for the schema only of those you are about to call.
 - The list follows the server, with the filter `tools` applied. The schemas of a tool are in the `hints` of its method. The server, not pappai, checks `arguments`.
 - A character that pappai does not take in a name becomes `_`; the description then has the real name.
 - The answer is `{content, structured?}`: the blocks of the server in their order. A text that only repeats `structured` is left out.
@@ -114,7 +115,7 @@ Images, audio and other binary data are files, never base64 in the answer. `out`
 
 Without `out` a file gets an ID. `mcp.file.get` takes it for one hour, for the same lease or node; the files of an APP share 256 MiB, and the oldest go first.
 
-An answer over 64 KB is shortened: its longest texts become files with a `preview`, `structured` becomes `structuredFile`, and if that is not enough, the whole answer is one `resultFile`. Over 64 MiB the call fails with `result_too_large`.
+An answer over 64 KB is shortened: its longest texts become files with a `preview`, `structured` becomes `structuredFile`, and if that is not enough, the whole answer is one `resultFile`. Its field `shortened` says that parts of it are files. Over 64 MiB the call fails with `result_too_large`.
 
 `raw: true` writes the answer of the server to stdout as it is.
 

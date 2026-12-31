@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { FileStore } from '../src/file-store.mjs';
-import { fileName, LIMIT, present } from '../src/results.mjs';
+import { fileName, LIMIT, present, SHORTENED } from '../src/results.mjs';
 
 const b64 = text => Buffer.from(text).toString('base64');
 async function show(result, limit) {
@@ -38,6 +38,7 @@ test('the limit counts bytes', async () => {
   assert.equal(over.files.length, 1);
   const [block] = over.out.content;
   assert.deepEqual([block.file, block.size, block.text, block.preview], ['F1', half * 2, undefined, 'я'.repeat(500)]);
+  assert.match(over.out.shortened, /preview.*only the start.*mcp\.file\.get/s);
   assert.ok(Buffer.byteLength(JSON.stringify(over.out)) <= LIMIT);
 });
 
@@ -47,13 +48,13 @@ test('the longest parts become files first', async () => {
   assert.equal(out.content[1].file, 'F1');
   assert.equal(out.structured.v.length, 5000);
   const both = await show({content: [], structuredContent: {v: 'v'.repeat(9000)}}, 8000);
-  assert.deepEqual(both.out, {content: [], structuredFile: {mimeType: 'application/json', size: 9008, file: 'F1'}});
+  assert.deepEqual(both.out, {shortened: SHORTENED, content: [], structuredFile: {mimeType: 'application/json', size: 9008, file: 'F1'}});
 });
 
 test('many short blocks become one file with the whole answer', async () => {
   const content = Array.from({length: 500}, (_, i) => ({type: 'text', text: `line ${i} ${'x'.repeat(100)}`}));
   const {out, files} = await show({content}, 8000);
-  assert.deepEqual(Object.keys(out), ['resultFile']);
+  assert.deepEqual(Object.keys(out), ['shortened', 'resultFile']);
   assert.equal(files.length, 1);
   assert.deepEqual(JSON.parse(files[0][0]), {content});
 });

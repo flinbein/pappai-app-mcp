@@ -5,20 +5,22 @@ import { isReadOnly, toolFilter } from './filter.mjs';
 
 const string = {type: 'string'};
 const object = (properties, required = []) => ({type: 'object', additionalProperties: false, properties, ...(required.length ? {required} : {})});
-const OUT = {...string, pattern: '^/', description: 'A folder for the files of the answer, as an absolute path. It may be new; no file in it is replaced. Lend it with the call (`write`). Without it a file gets an ID for `mcp.file.get`.'};
+const OUT = {...string, pattern: '^/', description: 'Folder for files of the answer; lend it (`write`).'};
 const ANSWER = {...object({id: string, action: {enum: ['accept', 'decline', 'cancel']}, content: {type: 'object'}}, ['id', 'action']),
-  description: 'The answer to a question that this call ended with (`input_required`). Leave the other fields as they were.'};
-const RAW = {type: 'boolean', description: 'Write the answer of the server to stdout as it is, in one JSON with its binary data as base64; the method then returns {}.'};
-const ANSWERS = {streams: {stdout: 'optional'}, lease: 'The folder of `out`, to write. A path that does not exist cannot be lent: lend the one above it.'};
+  description: 'Answers `input_required`.'};
+const RAW = {type: 'boolean', description: 'Write the raw answer to stdout.'};
+const ANSWERS = {streams: {stdout: 'optional'}, lease: 'The folder of `out`, to write.'};
 // pappai must not end the call before the APP does, which knows what to say about it.
 const LATER_MS = 60_000;
 
-const DOC = `Methods below call the tools of the MCP server. Every one takes \`{arguments, out?, raw?, answer?}\`: \`arguments\` are those of the tool, described by the hint \`input.arguments\` and checked by the server.
+const DOC = `Each tool of the MCP server is a method \`tools.NAME\`. \`help\` with the features \`tools.**\` lists them all with their descriptions; ask for the schema only of those that you are about to call.
+
+Every method takes \`{arguments, out?, raw?, answer?}\`: \`arguments\` are those of the tool, described by the hint \`input.arguments\` and checked by the server.
 
 The answer is \`{content, structured?}\`. \`content\` holds the blocks of the server in their order.
 
-- **Files.** Images, audio and other binary data come as files: \`path\` with \`out\`, else \`file\`, an ID that \`mcp.file.get\` takes for one hour. If the answer is over 64 KB, long texts (with a \`preview\`), \`structuredFile\` or the whole \`resultFile\` are files too.
-- **raw.** With \`raw: true\` the answer of the server goes to stdout as it is. It may be large: redirect it to a file.
+- **Files.** Images, audio and other binary data come as files: \`path\` with \`out\`, else \`file\`, an ID that \`mcp.file.get\` takes for one hour. \`out\` is an absolute path of a folder that the call lends to write. It may be new, but then lend the folder above it: what does not exist cannot be lent. No file in it is replaced. If the answer is over 64 KB, long texts (with a \`preview\`), \`structuredFile\` or the whole \`resultFile\` are files too, and \`shortened\` says so: a \`preview\` is only the start.
+- **raw.** With \`raw: true\` the answer of the server goes to stdout as it is, in one JSON with binary data as base64, and the method returns \`{}\`. It may be large: redirect it to a file.
 - **\`resource_link\`** names a resource of the server, not a file: read it with \`resources.read\`.
 - **\`input_required\`.** The server asks something: \`data\` is \`{id, mode, message, schema | url}\`. Ask the user, then repeat the same call with \`answer: {id, action, content?}\`. The question waits for 15 minutes.
 - **\`tool_failed\`** is an error of the tool, with its answer in \`data\`. After \`timeout\` or \`mcp_unavailable\` the tool may have done its work: check before you repeat it.`;
@@ -48,7 +50,7 @@ export function catalog(server, config) {
   const listed = server.tools.filter(toolFilter(config.tools)).sort((a, b) => (a.name < b.name ? -1 : 1));
   const names = methodNames(listed), {capabilities} = server;
   if (capabilities.tools) {
-    features.tools = {type: 'document', description: `The tools of the MCP server${config.description ? `: ${brief(config.description)}` : ''}.`, doc: `${DOC}${server.instructions ? `\n\n## From the server\n\n${server.instructions}` : ''}`};
+    features.tools = {type: 'document', description: `The tools of the MCP server${config.description ? `: ${brief(config.description)}` : ''}. The features \`tools.**\` list them.`, doc: `${DOC}${server.instructions ? `\n\n## From the server\n\n${server.instructions}` : ''}`};
     const byName = new Map(listed.map(t => [t.name, t]));
     for (const [name, original] of names) {
       const tool = byName.get(original), about = tool.description?.trim() || tool.title || '';

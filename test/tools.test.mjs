@@ -267,6 +267,11 @@ test('names and versions of the catalog', () => {
   assert.equal(c.features['tools.out'].readOnly, true);
   assert.equal(c.features['tools.a.b'].timeoutMs, 31 * 60_000);
   assert.ok(!c.features.resources && !c.features.prompts);
+  // An agent that sees only the document must learn how to see the methods.
+  assert.match(c.features.tools.description, /`tools\.\*\*`/);
+  assert.match(c.features.tools.doc, /^Each tool .*`tools\.\*\*`/);
+  // It stands in every method: a server may have a hundred.
+  assert.ok(JSON.stringify(c.features['tools.out'].schema).length < 520, `${JSON.stringify(c.features['tools.out'].schema).length}`);
   assert.equal(make([tool('x'), tool('y')]).version, make([tool('y'), tool('x')]).version);
   assert.notEqual(make([tool('x')]).version, make([tool('x', {description: 'd'})]).version);
   assert.notEqual(make([tool('x')]).version, make([tool('x')], {timeoutMinutes: 5}).version);
